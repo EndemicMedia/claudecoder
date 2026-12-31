@@ -2,11 +2,7 @@ name: Test
 on:
   push:
     branches:
-      - '*'
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches:
-      - 'main'
+      - main
 
 jobs:
   unit-tests:
