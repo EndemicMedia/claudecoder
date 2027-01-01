@@ -1,7 +1,8 @@
 const DEFAULT_MODELS = {
   openrouter: ['z-ai/glm-5.3:free', 'openrouter/free'],
   anthropic: ['claude-opus-5-6'],
-  aws: ['global.anthropic.claude-opus-5-6'],
+  // Opus 5.6 is refused by accounts without data retention enabled
+  aws: ['global.anthropic.claude-opus-5-6', 'global.anthropic.claude-opus-5-5'],
   'opencode-go': ['opencode-go/glm-5.3'],
   opencode: ['opencode/glm-5.3'],
   synthetic: ['syn:large:text']
