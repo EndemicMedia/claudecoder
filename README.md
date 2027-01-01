@@ -90,7 +90,7 @@ concurrency:
 
 jobs:
   process-pr:
-    if: contains(github.event.pull_request.labels.*.name || github.event.issue.labels.*.name, 'claudecoder')
+    if: contains(github.event.pull_request.labels.*.name, 'claudecoder') || contains(github.event.issue.labels.*.name, 'claudecoder')
     permissions:
       contents: write
       pull-requests: write
