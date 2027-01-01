@@ -124,7 +124,8 @@ async function cascade(candidates, run) {
 
 // Runs all models at once and takes the cheapest change that passes the tests
 async function race(candidates, run) {
-  await Promise.all(candidates.map(c => c.generate().catch(error => c.fail(error))));
+  await run.budget.concurrently(candidates.length,
+    () => Promise.all(candidates.map(c => c.generate().catch(error => c.fail(error)))));
   const cost = c => (c.meter?.known ? c.meter.cost : Infinity);
   const ranked = candidates.filter(c => c.changes?.length).sort((a, b) => cost(a) - cost(b) || 0);
   for (const candidate of ranked) {
@@ -155,6 +156,7 @@ async function writeFailingTest(candidate, run) {
     await candidate.generate('\n\nFor now, only write automated tests that fail today and will pass once the request is done. Do not change the code under test. If it cannot be tested, change nothing.');
     if (!candidate.changes.length) return 'no test was written';
     const result = await run.sandbox.verify(candidate.changes);
+    if (result.timedOut) return 'the proposed test timed out, so it was discarded';
     candidate.status = result.ok ? 'test did not fail, discarded' : 'wrote a failing test';
     if (result.ok) return 'the proposed test did not fail, so it was discarded';
     run.locked = candidate.changes;

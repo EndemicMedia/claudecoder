@@ -40,7 +40,11 @@ async function readConfig({ octokit, owner, repo, ref, changedFiles }) {
     const matcher = ignore().add(r.match);
     return changedFiles.every(name => matcher.ignores(name));
   });
-  return { ...pick(parsed, CONFIG_PATH), ...(rule ? pick(rule, 'a paths rule') : {}) };
+  const top = pick(parsed, CONFIG_PATH);
+  const matched = rule ? pick(rule, 'a paths rule') : {};
+  // Exclusions add up: a narrower setting must never send more
+  const exclude = [top.exclude, matched.exclude].filter(Boolean).join(',');
+  return { ...top, ...matched, ...(exclude && { exclude }) };
 }
 
 module.exports = { readConfig };

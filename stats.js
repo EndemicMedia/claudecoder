@@ -8,7 +8,11 @@ async function loadStats({ octokit, owner, repo }) {
     const { data: commit } = await octokit.rest.git.getCommit({ owner, repo, commit_sha: ref.object.sha });
     const { data: tree } = await octokit.rest.git.getTree({ owner, repo, tree_sha: commit.tree.sha });
     const { data: blob } = await octokit.rest.git.getBlob({ owner, repo, file_sha: tree.tree.find(e => e.path === FILE).sha });
-    return { exists: true, models: JSON.parse(Buffer.from(blob.content, 'base64').toString('utf8')) };
+    try {
+      return { exists: true, models: JSON.parse(Buffer.from(blob.content, 'base64').toString('utf8')) };
+    } catch {
+      return { exists: true, models: {} };
+    }
   } catch (error) {
     if (error.status === 404) return { exists: false, models: {} };
     throw error;

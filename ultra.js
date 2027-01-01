@@ -24,13 +24,26 @@ async function ultra(models, run, agents) {
     agents.push(created);
     return created;
   };
-  const [lead, ...others] = models;
+  // The first model that answers leads
+  let lead;
+  let plan;
+  for (const model of models) {
+    const planner = agent(model, 'plan');
+    try {
+      plan = await planner.consult(
+        `Split the request into at most ${MAX_TASKS} independent tasks that touch different files. Reply with only JSON: {"tasks":[{"title":"","instructions":""}]}. Use one task if it cannot be split.`);
+      lead = model;
+      break;
+    } catch (error) {
+      planner.fail(error);
+    }
+  }
+  if (!lead) return null;
+  const tasks = parseTasks(plan);
+  const others = models.filter(m => m !== lead);
   const workers = others.length ? others : [lead];
-  const planner = agent(lead, 'plan');
-  const tasks = parseTasks(await planner.consult(
-    `Split the request into at most ${MAX_TASKS} independent tasks that touch different files. Reply with only JSON: {"tasks":[{"title":"","instructions":""}]}. Use one task if it cannot be split.`));
 
-  const results = await Promise.all(tasks.map(async (task, i) => {
+  const results = await run.budget.concurrently(tasks.length, () => Promise.all(tasks.map(async (task, i) => {
     const worker = agent(workers[i % workers.length], `task: ${task.title || i + 1}`);
     try {
       await worker.generate(`\n\nDo only this part of the request; others are handling the rest:\n${task.instructions}`);
@@ -39,7 +52,7 @@ async function ultra(models, run, agents) {
       worker.fail(error);
       return null;
     }
-  }));
+  })));
 
   const done = results.filter(Boolean);
   const merged = new Map();
@@ -64,13 +77,16 @@ async function ultra(models, run, agents) {
 
   let review = '';
   if (author.changes.length) {
-    const reviewModel = models.find(m => m.name === run.reviewModel) ||
+    const reviewModel = run.reviewModel ||
       [...models].reverse().find(m => vendor(m) !== vendor(lead)) || models.at(-1);
     try {
       review = await agent(reviewModel, 'review').consult(
         `Look for bugs and missed requirements in this proposed change:\n${describe(author.changes, run.id)}\nReply with exactly APPROVE if there are none, otherwise list the problems.`);
       if (!/^APPROVE\b/.test(review)) {
+        const { changes, explanation } = author;
         await author.generate(`\n\nYour proposed change:\n${describe(author.changes, run.id)}\n\nA reviewer found:\n${review}\nReply with the complete corrected change against the original files.`);
+        // A reply with no file blocks means the author stands by the change
+        if (!author.changes.length) Object.assign(author, { changes, explanation, status: 'kept after review' });
         review = `The reviewer raised points, which were sent back:\n${review}`;
       } else {
         review = 'The reviewer approved the change.';

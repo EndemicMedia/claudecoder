@@ -9,9 +9,21 @@ const { BaseClient } = require('./base-client');
 const ARGS = ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config',
   '--setting-sources', '', '--no-session-persistence'];
 
-// The program needs its own sign-in variables, not this action's inputs
-const childEnv = () => Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith('INPUT_') && name !== 'GITHUB_TOKEN'));
+// An inherited API key would be billed instead of the subscription
+const BLOCKED = ['GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+
+// The program needs its own sign-in variables, not this action's inputs.
+// Without the two flags it reads files named with '@' in the prompt and sends
+// them, even when tools are disabled.
+const childEnv = () => ({
+  ...Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !name.startsWith('INPUT_') && !BLOCKED.includes(name))),
+  CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
+  CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1'
+});
+
+// A second guard for paths outside the (empty) working directory
+const defuseMentions = text => text.replace(/(^|\s)@(?=["']?(\/|~|\.\.?\/))/g, '$1@ ');
 
 class ClaudeCodeClient extends BaseClient {
   constructor(options = {}) {
@@ -59,7 +71,7 @@ class ClaudeCodeClient extends BaseClient {
         ? resolve(stdout)
         : reject(new Error(`Claude Code exited with ${code}: ${(stderr || stdout).slice(-500)}`))));
       child.stdin.on('error', () => {});
-      child.stdin.end(prompt);
+      child.stdin.end(defuseMentions(prompt));
     });
   }
 }

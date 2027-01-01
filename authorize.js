@@ -11,9 +11,9 @@ async function refusalReason({ octokit, context, pullRequest, options }) {
     return `the PR does not have the '${options.requiredLabel}' label`;
   }
   if (comment) {
-    if (comment.body.includes(options.marker)) return 'the comment was written by this action';
-    if (options.triggerPhrase && !comment.body.toLowerCase().includes(options.triggerPhrase.toLowerCase())) {
-      return `the comment does not contain '${options.triggerPhrase}'`;
+    if (comment.body.includes('<!-- claudecoder')) return 'the comment was written by this action';
+    if (options.triggerPhrase && !comment.body.trimStart().toLowerCase().startsWith(options.triggerPhrase.toLowerCase())) {
+      return `the comment does not start with '${options.triggerPhrase}'`;
     }
   }
 

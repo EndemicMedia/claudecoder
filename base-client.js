@@ -23,7 +23,7 @@ class BaseClient {
         reservation?.release();
       }
       const { text, truncated, usage } = result;
-      this.meter?.add(usage);
+      this.meter?.add(usage?.input || usage?.output ? usage : reservation?.worst);
 
       if (!truncated) return done + text;
 

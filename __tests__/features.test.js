@@ -46,6 +46,14 @@ describe('Budget', () => {
     expect(() => budget.meter(price).reserve('x', 64000)).toThrow('spending cap');
   });
 
+  it('shares the cap between parallel requests', async () => {
+    const budget = new Budget(1);
+    await budget.concurrently(3, async () => {
+      const limits = [1, 2, 3].map(() => budget.meter({ input: 4, output: 20 }).reserve('x', 64000).maxTokens);
+      expect(Math.min(...limits)).toBeGreaterThan(15000);
+    });
+  });
+
   it('records actual cost, and refuses unpriced models under a cap', () => {
     const budget = new Budget(1);
     const meter = budget.meter(price);

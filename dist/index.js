@@ -116010,7 +116010,7 @@ var require_base_client = __commonJS({
             reservation?.release();
           }
           const { text, truncated, usage } = result;
-          this.meter?.add(usage);
+          this.meter?.add(usage?.input || usage?.output ? usage : reservation?.worst);
           if (!truncated) return done + text;
           const complete = text.slice(0, scan(text, id).completeLength);
           if (!complete) {
@@ -134537,9 +134537,13 @@ var require_claude_code_client = __commonJS({
       "",
       "--no-session-persistence"
     ];
-    var childEnv = () => Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !name.startsWith("INPUT_") && name !== "GITHUB_TOKEN")
-    );
+    var BLOCKED = ["GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+    var childEnv = () => ({
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("INPUT_") && !BLOCKED.includes(name))),
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"
+    });
+    var defuseMentions = (text) => text.replace(/(^|\s)@(?=["']?(\/|~|\.\.?\/))/g, "$1@ ");
     var ClaudeCodeClient = class extends BaseClient {
       constructor(options = {}) {
         super();
@@ -134587,7 +134591,7 @@ var require_claude_code_client = __commonJS({
           child.on("close", (code) => code === 0 || stdout.trim().startsWith("{") ? resolve(stdout) : reject(new Error(`Claude Code exited with ${code}: ${(stderr || stdout).slice(-500)}`)));
           child.stdin.on("error", () => {
           });
-          child.stdin.end(prompt);
+          child.stdin.end(defuseMentions(prompt));
         });
       }
     };
@@ -134822,7 +134826,10 @@ Reply with the complete corrected set of changes against the original files.`);
       return candidates.some((c6) => c6.testOutput) ? null : unchanged;
     }
     async function race3(candidates, run) {
-      await Promise.all(candidates.map((c6) => c6.generate().catch((error2) => c6.fail(error2))));
+      await run.budget.concurrently(
+        candidates.length,
+        () => Promise.all(candidates.map((c6) => c6.generate().catch((error2) => c6.fail(error2))))
+      );
       const cost = (c6) => c6.meter?.known ? c6.meter.cost : Infinity;
       const ranked = candidates.filter((c6) => c6.changes?.length).sort((a6, b6) => cost(a6) - cost(b6) || 0);
       for (const candidate of ranked) {
@@ -134849,6 +134856,7 @@ Reply with the complete corrected set of changes against the original files.`);
         await candidate.generate("\n\nFor now, only write automated tests that fail today and will pass once the request is done. Do not change the code under test. If it cannot be tested, change nothing.");
         if (!candidate.changes.length) return "no test was written";
         const result = await run.sandbox.verify(candidate.changes);
+        if (result.timedOut) return "the proposed test timed out, so it was discarded";
         candidate.status = result.ok ? "test did not fail, discarded" : "wrote a failing test";
         if (result.ok) return "the proposed test did not fail, so it was discarded";
         run.locked = candidate.changes;
@@ -134883,13 +134891,25 @@ var require_ultra = __commonJS({
         agents.push(created);
         return created;
       };
-      const [lead, ...others] = models;
+      let lead;
+      let plan;
+      for (const model of models) {
+        const planner = agent(model, "plan");
+        try {
+          plan = await planner.consult(
+            `Split the request into at most ${MAX_TASKS} independent tasks that touch different files. Reply with only JSON: {"tasks":[{"title":"","instructions":""}]}. Use one task if it cannot be split.`
+          );
+          lead = model;
+          break;
+        } catch (error2) {
+          planner.fail(error2);
+        }
+      }
+      if (!lead) return null;
+      const tasks = parseTasks(plan);
+      const others = models.filter((m4) => m4 !== lead);
       const workers = others.length ? others : [lead];
-      const planner = agent(lead, "plan");
-      const tasks = parseTasks(await planner.consult(
-        `Split the request into at most ${MAX_TASKS} independent tasks that touch different files. Reply with only JSON: {"tasks":[{"title":"","instructions":""}]}. Use one task if it cannot be split.`
-      ));
-      const results = await Promise.all(tasks.map(async (task, i6) => {
+      const results = await run.budget.concurrently(tasks.length, () => Promise.all(tasks.map(async (task, i6) => {
         const worker = agent(workers[i6 % workers.length], `task: ${task.title || i6 + 1}`);
         try {
           await worker.generate(`
@@ -134901,7 +134921,7 @@ ${task.instructions}`);
           worker.fail(error2);
           return null;
         }
-      }));
+      })));
       const done = results.filter(Boolean);
       const merged = /* @__PURE__ */ new Map();
       let conflict = false;
@@ -134927,7 +134947,7 @@ ${proposals}` : "");
       }
       let review = "";
       if (author.changes.length) {
-        const reviewModel = models.find((m4) => m4.name === run.reviewModel) || [...models].reverse().find((m4) => vendor(m4) !== vendor(lead)) || models.at(-1);
+        const reviewModel = run.reviewModel || [...models].reverse().find((m4) => vendor(m4) !== vendor(lead)) || models.at(-1);
         try {
           review = await agent(reviewModel, "review").consult(
             `Look for bugs and missed requirements in this proposed change:
@@ -134935,6 +134955,7 @@ ${describe149(author.changes, run.id)}
 Reply with exactly APPROVE if there are none, otherwise list the problems.`
           );
           if (!/^APPROVE\b/.test(review)) {
+            const { changes, explanation } = author;
             await author.generate(`
 
 Your proposed change:
@@ -134943,6 +134964,7 @@ ${describe149(author.changes, run.id)}
 A reviewer found:
 ${review}
 Reply with the complete corrected change against the original files.`);
+            if (!author.changes.length) Object.assign(author, { changes, explanation, status: "kept after review" });
             review = `The reviewer raised points, which were sent back:
 ${review}`;
           } else {
@@ -134968,23 +134990,31 @@ var require_sandbox = __commonJS({
     var fs = require("fs").promises;
     var os = require("os");
     var path = require("path");
-    var { execFile } = require("child_process");
+    var { spawn } = require("child_process");
     var OUTPUT_TAIL = 6e3;
     function run(command6, args, timeout) {
       return new Promise((resolve) => {
-        execFile(
-          command6,
-          args,
-          { timeout, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024, env: { PATH: process.env.PATH, HOME: os.tmpdir() } },
-          (error2, stdout, stderr) => resolve({
-            ok: !error2,
-            timedOut: Boolean(error2?.killed),
-            output: `${stdout}${stderr}`.slice(-OUTPUT_TAIL) || error2?.message || ""
-          })
-        );
+        const child = spawn(command6, args, { env: { PATH: process.env.PATH, HOME: os.tmpdir() } });
+        let output = "";
+        let timedOut = false;
+        const keep = (data) => {
+          output = (output + data).slice(-OUTPUT_TAIL);
+        };
+        const timer = setTimeout(() => {
+          timedOut = true;
+          child.kill("SIGKILL");
+        }, timeout);
+        const finish = (ok, message) => {
+          clearTimeout(timer);
+          resolve({ ok: ok && !timedOut, timedOut, output: output || message || "" });
+        };
+        child.stdout.on("data", keep);
+        child.stderr.on("data", keep);
+        child.on("error", (error2) => finish(false, error2.message));
+        child.on("close", (code) => finish(code === 0));
       });
     }
-    async function runInContainer({ dir, command: command6, image, network, timeout }) {
+    async function runInContainer({ dir, home, command: command6, image, network, timeout }) {
       const name = `claudecoder-${crypto3.randomBytes(6).toString("hex")}`;
       const user = process.getuid ? ["--user", `${process.getuid()}:${process.getgid()}`] : [];
       const result = await run("docker", [
@@ -135005,11 +135035,13 @@ var require_sandbox = __commonJS({
         "--memory",
         "4g",
         "-e",
-        "HOME=/tmp",
+        "HOME=/sandbox-home",
         "-e",
         "CI=true",
         "-v",
         `${dir}:/work`,
+        "-v",
+        `${home}:/sandbox-home`,
         "-w",
         "/work",
         image,
@@ -135017,8 +135049,12 @@ var require_sandbox = __commonJS({
         "-c",
         command6
       ], timeout);
-      if (result.timedOut) await run("docker", ["rm", "-f", name], 6e4);
+      if (!result.ok) await run("docker", ["rm", "-f", name], 6e4);
       return result;
+    }
+    async function remove(dir) {
+      await run("chmod", ["-R", "u+w", dir], 6e4);
+      await fs.rm(dir, { recursive: true, force: true });
     }
     async function applyChange(root6, { path: file, content }) {
       const parts = file.split("/");
@@ -135037,41 +135073,58 @@ var require_sandbox = __commonJS({
       }
     }
     var Sandbox2 = class {
-      constructor({ testCommand, setupCommand, image, timeout, fetchArchive }) {
-        Object.assign(this, { testCommand, setupCommand, image, timeout, fetchArchive });
+      constructor({ testCommand, setupCommand, image, timeout, fetchArchive, files = [], fetchFile }) {
+        Object.assign(this, { testCommand, setupCommand, image, timeout, fetchArchive, files, fetchFile });
       }
       async prepare() {
         this.root = await fs.mkdtemp(path.join(os.tmpdir(), "claudecoder-"));
         this.base = path.join(this.root, "base");
         await fs.mkdir(this.base);
+        this.home = path.join(this.root, "home");
+        await fs.mkdir(this.home);
         const archive = path.join(this.root, "head.tar.gz");
         await fs.writeFile(archive, Buffer.from(await this.fetchArchive()));
         const unpacked = await run("tar", ["-xzf", archive, "-C", this.base, "--strip-components=1"], this.timeout);
         if (!unpacked.ok) throw new Error(`Could not unpack the repository: ${unpacked.output}`);
+        await this.addMissingFiles();
         const pulled = await run("docker", ["pull", "-q", this.image], this.timeout);
         if (!pulled.ok) throw new Error(`Could not pull ${this.image}. test-command needs Docker: ${pulled.output}`);
         if (this.setupCommand) {
-          const setup = await this.container(this.base, this.setupCommand, true);
+          const setup = await this.container(this.base, this.home, this.setupCommand, true);
           if (!setup.ok) throw new Error(`setup-command failed:
 ${setup.output}`);
         }
         this.baseline = await this.verify([]);
       }
-      container(dir, command6, network) {
-        return runInContainer({ dir, command: command6, network, image: this.image, timeout: this.timeout });
+      // Archives leave out files marked export-ignore, which are often the tests
+      async addMissingFiles() {
+        const missing = [];
+        for (const file of this.files) {
+          if (!await fs.lstat(path.join(this.base, file)).catch(() => null)) missing.push(file);
+        }
+        if (missing.length > 1e3) throw new Error(`The repository archive lacks ${missing.length} files, so tests cannot be trusted.`);
+        for (const file of missing) {
+          await applyChange(this.base, { path: file, content: await this.fetchFile(file) });
+        }
+      }
+      container(dir, home, command6, network) {
+        return runInContainer({ dir, home, command: command6, network, image: this.image, timeout: this.timeout });
       }
       async verify(changes) {
-        const dir = await fs.mkdtemp(path.join(this.root, "candidate-"));
+        const root6 = await fs.mkdtemp(path.join(this.root, "candidate-"));
+        const dir = path.join(root6, "work");
+        const home = path.join(root6, "home");
         try {
           await fs.cp(this.base, dir, { recursive: true, verbatimSymlinks: true });
+          await fs.cp(this.home, home, { recursive: true, verbatimSymlinks: true });
           for (const change of changes) await applyChange(dir, change);
-          return await this.container(dir, this.testCommand, false);
+          return await this.container(dir, home, this.testCommand, false);
         } finally {
-          await fs.rm(dir, { recursive: true, force: true });
+          await remove(root6);
         }
       }
       async cleanup() {
-        if (this.root) await fs.rm(this.root, { recursive: true, force: true });
+        if (this.root) await remove(this.root);
       }
     };
     module2.exports = { Sandbox: Sandbox2, applyChange };
@@ -135127,7 +135180,8 @@ var require_pricing = __commonJS({
       const overrides = parseOverrides(overrideLines);
       const catalogs = {};
       return async ({ provider, name }) => {
-        if (overrides.has(name)) return overrides.get(name);
+        const override = overrides.get(name) || overrides.get(`${provider}/${name}`);
+        if (override) return override;
         if (provider === "claude-code") return { input: 0, output: 0 };
         if (provider === "anthropic" || provider === "aws") {
           const id = name.replace(/^([a-z-]+\.)?anthropic\./, "").replace(/(-\d{8})?(-v\d+(:\d+)?)?$/, "");
@@ -135150,6 +135204,17 @@ var require_pricing = __commonJS({
         this.limit = limit;
         this.spent = 0;
         this.reserved = 0;
+        this.parallel = 1;
+        this.inFlight = 0;
+      }
+      // Runs requests side by side, each reserving only its share of what is left
+      async concurrently(count, work) {
+        this.parallel = count;
+        try {
+          return await work();
+        } finally {
+          this.parallel = 1;
+        }
       }
       meter(price) {
         const budget = this;
@@ -135161,7 +135226,8 @@ var require_pricing = __commonJS({
           if (budget.limit === Infinity) return { maxTokens, release: () => {
           } };
           const inputCost = estimateTokens(prompt) * price.input * 1.25 / 1e6;
-          const left = budget.limit - budget.spent - budget.reserved - inputCost;
+          const shares = Math.max(1, budget.parallel - budget.inFlight);
+          const left = (budget.limit - budget.spent - budget.reserved) / shares - inputCost;
           const affordable = price.output > 0 ? Math.floor(left * 1e6 / price.output) : maxTokens;
           const allowed = Math.min(maxTokens, affordable);
           if (left < 0 || allowed < Math.min(MIN_OUTPUT_TOKENS, maxTokens)) {
@@ -135169,9 +135235,16 @@ var require_pricing = __commonJS({
           }
           const amount = inputCost + allowed * price.output / 1e6;
           budget.reserved += amount;
-          return { maxTokens: allowed, release: () => {
-            budget.reserved -= amount;
-          } };
+          budget.inFlight += 1;
+          return {
+            maxTokens: allowed,
+            // Charged when a response does not say what it used
+            worst: { input: estimateTokens(prompt), output: allowed },
+            release: () => {
+              budget.reserved -= amount;
+              budget.inFlight -= 1;
+            }
+          };
         };
         meter.add = ({ input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = {}) => {
           meter.input += input + cacheRead + cacheWrite;
@@ -135198,9 +135271,9 @@ var require_authorize = __commonJS({
         return `the PR does not have the '${options.requiredLabel}' label`;
       }
       if (comment) {
-        if (comment.body.includes(options.marker)) return "the comment was written by this action";
-        if (options.triggerPhrase && !comment.body.toLowerCase().includes(options.triggerPhrase.toLowerCase())) {
-          return `the comment does not contain '${options.triggerPhrase}'`;
+        if (comment.body.includes("<!-- claudecoder")) return "the comment was written by this action";
+        if (options.triggerPhrase && !comment.body.trimStart().toLowerCase().startsWith(options.triggerPhrase.toLowerCase())) {
+          return `the comment does not start with '${options.triggerPhrase}'`;
         }
       }
       if (pullRequest.head.repo?.full_name?.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) {
@@ -135238,11 +135311,14 @@ var require_commands = __commonJS({
       plan: "Do not change anything yet and write no file blocks. Reply with a short numbered plan: the files to change, what changes in each, and open questions."
     };
     async function failedLogs2({ octokit, owner, repo, sha, ownRunId }) {
-      const { data } = await octokit.rest.actions.listWorkflowRunsForRepo({ owner, repo, head_sha: sha, per_page: 50 });
+      const { data } = await octokit.rest.actions.listWorkflowRunsForRepo({ owner, repo, head_sha: sha, per_page: 100 });
+      const own = ownRunId && (await octokit.rest.actions.getWorkflowRun({ owner, repo, run_id: ownRunId })).data.workflow_id;
+      const repository = `${owner}/${repo}`.toLowerCase();
+      const failed = data.workflow_runs.filter((r6) => r6.conclusion === "failure" && r6.workflow_id !== own && r6.head_repository?.full_name?.toLowerCase() === repository);
       const logs = [];
-      for (const run of data.workflow_runs.filter((r6) => r6.conclusion === "failure" && r6.id !== ownRunId)) {
-        const { data: jobs } = await octokit.rest.actions.listJobsForWorkflowRun({ owner, repo, run_id: run.id });
-        for (const job of jobs.jobs.filter((j6) => j6.conclusion === "failure")) {
+      for (const run of failed) {
+        const jobs = await octokit.paginate(octokit.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id: run.id, per_page: 100 });
+        for (const job of jobs.filter((j6) => j6.conclusion === "failure")) {
           if (logs.length === 3) return logs;
           const log = await octokit.rest.actions.downloadJobLogsForWorkflowRun({ owner, repo, job_id: job.id });
           logs.push(`=== ${run.name} / ${job.name} ===
@@ -135252,16 +135328,21 @@ ${String(log.data).slice(-LOG_TAIL)}`);
       return logs;
     }
     var planMarker2 = (sha) => `${PLAN} ${sha} -->`;
-    async function approvedPlan2({ octokit, owner, repo, issue_number, sha }) {
+    var visible2 = (text) => text.replace(/<!--[\s\S]*?(-->|$)/g, "").trim();
+    async function ownCommentFilter2(octokit, allowedBots = []) {
+      const login = await octokit.rest.users.getAuthenticated().then((r6) => r6.data.login).catch(() => null);
+      return (c6) => login ? c6.user?.login === login : c6.user?.type === "Bot" && ["github-actions[bot]", ...allowedBots].includes(c6.user.login);
+    }
+    async function approvedPlan2({ octokit, owner, repo, issue_number, sha, isOwn }) {
       const comments = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-      const plan = comments.filter((c6) => c6.user?.type === "Bot" && c6.body?.startsWith(PLAN)).at(-1);
+      const plan = comments.filter((c6) => isOwn(c6) && c6.body?.startsWith(PLAN)).at(-1);
       if (!plan) throw new Error("There is no plan to approve. Comment with the plan command first.");
       if (!plan.body.startsWith(planMarker2(sha))) {
         throw new Error("The branch changed after the plan was made. Ask for a new plan.");
       }
-      return plan.body.slice(planMarker2(sha).length).trim();
+      return visible2(plan.body.slice(planMarker2(sha).length));
     }
-    module2.exports = { parseCommand: parseCommand2, INSTRUCTIONS: INSTRUCTIONS2, failedLogs: failedLogs2, planMarker: planMarker2, approvedPlan: approvedPlan2 };
+    module2.exports = { parseCommand: parseCommand2, INSTRUCTIONS: INSTRUCTIONS2, failedLogs: failedLogs2, planMarker: planMarker2, approvedPlan: approvedPlan2, ownCommentFilter: ownCommentFilter2, visible: visible2 };
   }
 });
 
@@ -135311,7 +135392,10 @@ var require_config = __commonJS({
         const matcher = ignore().add(r6.match);
         return changedFiles.every((name) => matcher.ignores(name));
       });
-      return { ...pick(parsed, CONFIG_PATH), ...rule ? pick(rule, "a paths rule") : {} };
+      const top = pick(parsed, CONFIG_PATH);
+      const matched = rule ? pick(rule, "a paths rule") : {};
+      const exclude = [top.exclude, matched.exclude].filter(Boolean).join(",");
+      return { ...top, ...matched, ...exclude && { exclude } };
     }
     module2.exports = { readConfig: readConfig2 };
   }
@@ -135328,7 +135412,11 @@ var require_stats = __commonJS({
         const { data: commit } = await octokit.rest.git.getCommit({ owner, repo, commit_sha: ref.object.sha });
         const { data: tree } = await octokit.rest.git.getTree({ owner, repo, tree_sha: commit.tree.sha });
         const { data: blob } = await octokit.rest.git.getBlob({ owner, repo, file_sha: tree.tree.find((e6) => e6.path === FILE).sha });
-        return { exists: true, models: JSON.parse(Buffer.from(blob.content, "base64").toString("utf8")) };
+        try {
+          return { exists: true, models: JSON.parse(Buffer.from(blob.content, "base64").toString("utf8")) };
+        } catch {
+          return { exists: true, models: {} };
+        }
       } catch (error2) {
         if (error2.status === 404) return { exists: false, models: {} };
         throw error2;
@@ -135377,7 +135465,7 @@ var { ultra } = require_ultra();
 var { Sandbox } = require_sandbox();
 var { priceBook, Budget } = require_pricing();
 var { refusalReason } = require_authorize();
-var { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan } = require_commands();
+var { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan, ownCommentFilter, visible } = require_commands();
 var { readConfig } = require_config();
 var { loadStats, orderByRecord, saveStats } = require_stats();
 var { redact } = require_secrets();
@@ -135412,11 +135500,12 @@ function settingsReader(config) {
   if (testsFirst && !testCommand) throw new Error("tests-first needs a test-command");
   return {
     text,
-    list: list2,
     testCommand,
     strategy,
     mode,
     testsFirst,
+    // The config file adds to the workflow's exclusions and cannot remove any
+    exclude: [core.getInput("exclude"), config.exclude].join(",").split(/[\n,]/).map((v) => v.trim()).filter(Boolean),
     learn: text("learn") === "true",
     reviewModel: text("review-model"),
     focused: choice("context", ["full", "focused"]) === "focused",
@@ -135445,9 +135534,9 @@ function readCredentials() {
   const { awsRegion, ...secret } = credentials;
   return { credentials, knownSecrets: [...Object.values(secret), core.getInput("github-token")].filter(Boolean) };
 }
-async function upsertComment({ octokit, owner, repo, issue_number, body }) {
+async function upsertComment({ octokit, owner, repo, issue_number, body, isOwn }) {
   const comments = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-  const existing = comments.find((c6) => c6.user?.type === "Bot" && c6.body?.startsWith(MARKER));
+  const existing = comments.find((c6) => isOwn(c6) && c6.body?.startsWith(MARKER));
   const full = `${MARKER}
 ${body}`.slice(0, 6e4);
   if (existing) {
@@ -135462,6 +135551,7 @@ async function taskTarget({ octokit, owner, repo, task }) {
   const branch = `claudecoder/task-${crypto2.randomBytes(4).toString("hex")}`;
   return {
     isTask: true,
+    isPublic: repository.private === false,
     changedFiles: [],
     pullRequest: {
       title: task.split("\n")[0].slice(0, 70),
@@ -135512,12 +135602,12 @@ ${output.replace(/~{4,}/g, "~~~")}
 ~~~~
 </details>`;
 }
-async function buildRequest({ command: command6, octokit, owner, repo, target }) {
+async function buildRequest({ command: command6, octokit, owner, repo, target, isOwn }) {
   const extra = command6.rest ? `
 
 Also: ${command6.rest}` : "";
   if (command6.name === "approve") {
-    const plan = await approvedPlan({ octokit, owner, repo, issue_number: target.pull_number, sha: target.pullRequest.head.sha });
+    const plan = await approvedPlan({ octokit, owner, repo, issue_number: target.pull_number, sha: target.pullRequest.head.sha, isOwn });
     return `Carry out this approved plan:
 ${plan}${extra}`;
   }
@@ -135556,41 +135646,63 @@ async function main() {
     const target = isTaskEvent ? await taskTarget({ octokit, owner, repo, task }) : await pullRequestTarget({ octokit, context });
     if (!target) return;
     const { pullRequest, changedFiles, pull_number } = target;
+    const allowedBots = (core.getInput("allowed-bots") || "").split(",").map((v) => v.trim()).filter(Boolean);
+    const isOwn = await ownCommentFilter(octokit, allowedBots);
     report = async (body) => {
-      if (pull_number) return upsertComment({ octokit, owner, repo, issue_number: pull_number, body });
-      core.info(body);
+      if (pull_number) return upsertComment({ octokit, owner, repo, issue_number: pull_number, body, isOwn });
+      const stop = crypto2.randomBytes(16).toString("hex");
+      process.stdout.write(`::stop-commands::${stop}
+${body}
+::${stop}::
+`);
     };
     const secrets = readCredentials();
     const { credentials } = secrets;
     knownSecrets = secrets.knownSecrets;
+    if (target.isTask) {
+      const open = await octokit.paginate(octokit.rest.pulls.list, { owner, repo, state: "open", per_page: 100 });
+      const earlier = open.find((p3) => p3.head.repo?.full_name === `${owner}/${repo}` && p3.head.ref.startsWith("claudecoder/task-") && p3.title === `ClaudeCoder: ${pullRequest.title}`);
+      if (earlier) {
+        core.info(`Pull request #${earlier.number} for this task is still open. Nothing to do.`);
+        return;
+      }
+    }
     const config = await readConfig({
       octokit,
       owner,
       repo,
-      ref: pullRequest.base.sha || pullRequest.base.ref,
+      // The branch, not the PR's recorded base commit, so that new rules apply
+      ref: pullRequest.base.ref,
       changedFiles: changedFiles.map((f6) => f6.filename)
     });
     const settings = settingsReader(config);
     const allowDataCollection = core.getInput("allow-data-collection") === "true";
-    const isPublic = payload2.repository?.private === false;
+    const isPublic = target.isPublic ?? payload2.repository?.private === false;
     let models = new ModelSelector(
       settings.text("models"),
       (core.getInput("ai-provider") || "auto").toLowerCase(),
       credentials
     ).getAllModels().filter((m4) => isPublic || allowDataCollection || !mayTrainOnData(m4));
+    let reviewModel;
+    if (settings.reviewModel) {
+      [reviewModel] = new ModelSelector(settings.reviewModel).getAllModels();
+      if (!isPublic && !allowDataCollection && mayTrainOnData(reviewModel)) {
+        throw new Error("review-model may train on your code and this repository is private.");
+      }
+    }
     if (models.length === 0) {
       throw new Error("These models may train on your code and this repository is private. Choose other models or set allow-data-collection: true.");
     }
     const command6 = payload2.comment ? parseCommand(payload2.comment.body, core.getInput("trigger-phrase")) : { name: !target.isTask && core.getInput("command") === "review" ? "review" : "change", rest: "" };
     const answering = command6.name === "review" || command6.name === "plan";
-    const requestText = await buildRequest({ command: command6, octokit, owner, repo, target });
+    const requestText = await buildRequest({ command: command6, octokit, owner, repo, target, isOwn });
     const repository = await readRepository({
       octokit,
       owner,
       repo,
       sha: pullRequest.head.sha,
       priority: [...changedFiles.map((f6) => f6.filename), payload2.comment?.path].filter(Boolean),
-      exclude: settings.list("exclude"),
+      exclude: settings.exclude,
       maxChars: settings.maxChars,
       knownSecrets,
       focus: settings.focused ? `${pullRequest.body || ""}
@@ -135603,12 +135715,18 @@ ${requestText || ""}` : void 0
         setupCommand: core.getInput("setup-command"),
         image: core.getInput("test-image") || "node:24",
         timeout: settings.testTimeout,
-        fetchArchive: async () => (await octokit.rest.repos.downloadTarballArchive({ owner, repo, ref: pullRequest.head.sha })).data
+        fetchArchive: async () => (await octokit.rest.repos.downloadTarballArchive({ owner, repo, ref: pullRequest.head.sha })).data,
+        files: [...repository.entries.values()].filter((e6) => e6.type === "blob" && e6.mode !== "120000").map((e6) => e6.path),
+        fetchFile: async (file) => {
+          const { data } = await octokit.rest.git.getBlob({ owner, repo, file_sha: repository.entries.get(file).sha });
+          return Buffer.from(data.content, "base64");
+        }
       });
       await sandbox.prepare();
     }
     const run = {
       ...settings,
+      reviewModel,
       credentials,
       knownSecrets,
       repository,
@@ -135651,7 +135769,7 @@ ${requestText || ""}` : void 0
           repo,
           issue_number: pull_number,
           body: `${planMarker(pullRequest.head.sha)}
-${text}
+${visible(text)}
 
 To build this, comment: ${core.getInput("trigger-phrase")} approve`
         });
@@ -135678,9 +135796,18 @@ To build this, comment: ${core.getInput("trigger-phrase")} approve`
         agents.at(-1)?.fail(error2);
       }
     } else {
-      const candidates = models.map((m4) => new Candidate(m4, run));
-      agents.push(...candidates);
-      winner = await (settings.strategy === "race" ? race2 : cascade)(candidates, run);
+      const attempt = async () => {
+        const candidates2 = models.map((m4) => new Candidate(m4, run));
+        agents.push(...candidates2);
+        return { candidates: candidates2, winner: await (settings.strategy === "race" ? race2 : cascade)(candidates2, run) };
+      };
+      let { candidates, winner: passed } = await attempt();
+      if (!passed && run.locked) {
+        run.locked = void 0;
+        testNote = "Tests first: no change passed the proposed test, so it was dropped.";
+        ({ candidates, winner: passed } = await attempt());
+      }
+      winner = passed;
       if (stats) {
         await saveStats({ octokit, owner, repo, stats, candidates }).catch((error2) => core.warning(`Could not save the model record: ${error2.message}`));
       }
@@ -135724,15 +135851,20 @@ To build this, comment: ${core.getInput("trigger-phrase")} approve`
     }
     core.setOutput("model", model.name);
     if (target.isTask && sha) {
-      const { data: opened } = await octokit.rest.pulls.create({
-        owner,
-        repo,
-        head: pullRequest.head.ref,
-        base: pullRequest.base.ref,
-        title: `ClaudeCoder: ${pullRequest.title}`,
-        body: [`Task: ${clean(task)}`, `${name} made these changes.${verified}`, ...details].filter(Boolean).join("\n\n")
-      });
-      core.setOutput("pull-request", opened.number);
+      try {
+        const { data: opened } = await octokit.rest.pulls.create({
+          owner,
+          repo,
+          head: pullRequest.head.ref,
+          base: pullRequest.base.ref,
+          title: `ClaudeCoder: ${pullRequest.title}`,
+          body: [`Task: ${clean(task)}`, `${name} made these changes.${verified}`, ...details].filter(Boolean).join("\n\n")
+        });
+        core.setOutput("pull-request", opened.number);
+      } catch (error2) {
+        await octokit.rest.git.deleteRef({ owner, repo, ref: `heads/${pullRequest.head.ref}` });
+        throw new Error(`Could not open a pull request; check that Actions may create them. ${error2.message}`);
+      }
       return;
     }
     const headline = !changes.length ? `${name} did not suggest any changes.` : dryRun ? `Dry run: ${name} suggested these changes. Nothing was committed.${verified}` : `Changes suggested by ${name} were committed in ${sha}.${verified} Please review them. Commits made with the default GITHUB_TOKEN do not start other workflows.`;

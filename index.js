@@ -8,7 +8,7 @@ const { ultra } = require('./ultra');
 const { Sandbox } = require('./sandbox');
 const { priceBook, Budget } = require('./pricing');
 const { refusalReason } = require('./authorize');
-const { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan } = require('./commands');
+const { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan, ownCommentFilter, visible } = require('./commands');
 const { readConfig } = require('./config');
 const { loadStats, orderByRecord, saveStats } = require('./stats');
 const { redact } = require('./secrets');
@@ -50,7 +50,9 @@ function settingsReader(config) {
   if (testsFirst && !testCommand) throw new Error('tests-first needs a test-command');
 
   return {
-    text, list, testCommand, strategy, mode, testsFirst,
+    text, testCommand, strategy, mode, testsFirst,
+    // The config file adds to the workflow's exclusions and cannot remove any
+    exclude: [core.getInput('exclude'), config.exclude].join(',').split(/[\n,]/).map(v => v.trim()).filter(Boolean),
     learn: text('learn') === 'true',
     reviewModel: text('review-model'),
     focused: choice('context', ['full', 'focused']) === 'focused',
@@ -81,9 +83,9 @@ function readCredentials() {
   return { credentials, knownSecrets: [...Object.values(secret), core.getInput('github-token')].filter(Boolean) };
 }
 
-async function upsertComment({ octokit, owner, repo, issue_number, body }) {
+async function upsertComment({ octokit, owner, repo, issue_number, body, isOwn }) {
   const comments = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-  const existing = comments.find(c => c.user?.type === 'Bot' && c.body?.startsWith(MARKER));
+  const existing = comments.find(c => isOwn(c) && c.body?.startsWith(MARKER));
   const full = `${MARKER}\n${body}`.slice(0, 60000);
   if (existing) {
     await octokit.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: full });
@@ -99,6 +101,7 @@ async function taskTarget({ octokit, owner, repo, task }) {
   const branch = `claudecoder/task-${crypto.randomBytes(4).toString('hex')}`;
   return {
     isTask: true,
+    isPublic: repository.private === false,
     changedFiles: [],
     pullRequest: {
       title: task.split('\n')[0].slice(0, 70),
@@ -155,10 +158,10 @@ function testLog(output) {
 }
 
 // What the comment asks for, in the words the models are given
-async function buildRequest({ command, octokit, owner, repo, target }) {
+async function buildRequest({ command, octokit, owner, repo, target, isOwn }) {
   const extra = command.rest ? `\n\nAlso: ${command.rest}` : '';
   if (command.name === 'approve') {
-    const plan = await approvedPlan({ octokit, owner, repo, issue_number: target.pull_number, sha: target.pullRequest.head.sha });
+    const plan = await approvedPlan({ octokit, owner, repo, issue_number: target.pull_number, sha: target.pullRequest.head.sha, isOwn });
     return `Carry out this approved plan:\n${plan}${extra}`;
   }
   if (command.name === 'fix-ci') {
@@ -200,30 +203,53 @@ async function main() {
     if (!target) return;
     const { pullRequest, changedFiles, pull_number } = target;
 
+    const allowedBots = (core.getInput('allowed-bots') || '').split(',').map(v => v.trim()).filter(Boolean);
+    const isOwn = await ownCommentFilter(octokit, allowedBots);
+
     // From here the request is trusted, so outcomes are reported back
     report = async body => {
-      if (pull_number) return upsertComment({ octokit, owner, repo, issue_number: pull_number, body });
-      core.info(body);
+      if (pull_number) return upsertComment({ octokit, owner, repo, issue_number: pull_number, body, isOwn });
+      // Model text in a log line starting with '::' would be run as a command
+      const stop = crypto.randomBytes(16).toString('hex');
+      process.stdout.write(`::stop-commands::${stop}\n${body}\n::${stop}::\n`);
     };
 
     const secrets = readCredentials();
     const { credentials } = secrets;
     knownSecrets = secrets.knownSecrets;
 
+    // Checked before anything is paid for
+    if (target.isTask) {
+      const open = await octokit.paginate(octokit.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+      const earlier = open.find(p => p.head.repo?.full_name === `${owner}/${repo}` && p.head.ref.startsWith('claudecoder/task-') && p.title === `ClaudeCoder: ${pullRequest.title}`);
+      if (earlier) {
+        core.info(`Pull request #${earlier.number} for this task is still open. Nothing to do.`);
+        return;
+      }
+    }
+
     const config = await readConfig({
       octokit, owner, repo,
-      ref: pullRequest.base.sha || pullRequest.base.ref,
+      // The branch, not the PR's recorded base commit, so that new rules apply
+      ref: pullRequest.base.ref,
       changedFiles: changedFiles.map(f => f.filename)
     });
     const settings = settingsReader(config);
 
     const allowDataCollection = core.getInput('allow-data-collection') === 'true';
-    const isPublic = payload.repository?.private === false;
+    const isPublic = target.isPublic ?? payload.repository?.private === false;
     let models = new ModelSelector(
       settings.text('models'),
       (core.getInput('ai-provider') || 'auto').toLowerCase(),
       credentials
     ).getAllModels().filter(m => isPublic || allowDataCollection || !mayTrainOnData(m));
+    let reviewModel;
+    if (settings.reviewModel) {
+      [reviewModel] = new ModelSelector(settings.reviewModel).getAllModels();
+      if (!isPublic && !allowDataCollection && mayTrainOnData(reviewModel)) {
+        throw new Error('review-model may train on your code and this repository is private.');
+      }
+    }
     if (models.length === 0) {
       throw new Error('These models may train on your code and this repository is private. Choose other models or set allow-data-collection: true.');
     }
@@ -232,13 +258,13 @@ async function main() {
       ? parseCommand(payload.comment.body, core.getInput('trigger-phrase'))
       : { name: !target.isTask && core.getInput('command') === 'review' ? 'review' : 'change', rest: '' };
     const answering = command.name === 'review' || command.name === 'plan';
-    const requestText = await buildRequest({ command, octokit, owner, repo, target });
+    const requestText = await buildRequest({ command, octokit, owner, repo, target, isOwn });
 
     const repository = await readRepository({
       octokit, owner, repo,
       sha: pullRequest.head.sha,
       priority: [...changedFiles.map(f => f.filename), payload.comment?.path].filter(Boolean),
-      exclude: settings.list('exclude'),
+      exclude: settings.exclude,
       maxChars: settings.maxChars,
       knownSecrets,
       focus: settings.focused ? `${pullRequest.body || ''}\n${payload.comment?.body || ''}\n${requestText || ''}` : undefined
@@ -251,13 +277,19 @@ async function main() {
         image: core.getInput('test-image') || 'node:24',
         timeout: settings.testTimeout,
         fetchArchive: async () =>
-          (await octokit.rest.repos.downloadTarballArchive({ owner, repo, ref: pullRequest.head.sha })).data
+          (await octokit.rest.repos.downloadTarballArchive({ owner, repo, ref: pullRequest.head.sha })).data,
+        files: [...repository.entries.values()].filter(e => e.type === 'blob' && e.mode !== '120000').map(e => e.path),
+        fetchFile: async file => {
+          const { data } = await octokit.rest.git.getBlob({ owner, repo, file_sha: repository.entries.get(file).sha });
+          return Buffer.from(data.content, 'base64');
+        }
       });
       await sandbox.prepare();
     }
 
     const run = {
       ...settings,
+      reviewModel,
       credentials, knownSecrets, repository, sandbox,
       options: {
         maxTokens: settings.maxTokens,
@@ -294,7 +326,7 @@ async function main() {
       if (command.name === 'plan') {
         await octokit.rest.issues.createComment({
           owner, repo, issue_number: pull_number,
-          body: `${planMarker(pullRequest.head.sha)}\n${text}\n\nTo build this, comment: ${core.getInput('trigger-phrase')} approve`
+          body: `${planMarker(pullRequest.head.sha)}\n${visible(text)}\n\nTo build this, comment: ${core.getInput('trigger-phrase')} approve`
         });
         await report(['A plan was posted below.', clean(scorecard(candidates)), costs()].filter(Boolean).join('\n\n'));
       } else {
@@ -321,9 +353,19 @@ async function main() {
         agents.at(-1)?.fail(error);
       }
     } else {
-      const candidates = models.map(m => new Candidate(m, run));
-      agents.push(...candidates);
-      winner = await (settings.strategy === 'race' ? race : cascade)(candidates, run);
+      const attempt = async () => {
+        const candidates = models.map(m => new Candidate(m, run));
+        agents.push(...candidates);
+        return { candidates, winner: await (settings.strategy === 'race' ? race : cascade)(candidates, run) };
+      };
+      let { candidates, winner: passed } = await attempt();
+      if (!passed && run.locked) {
+        // The test itself may be what is broken
+        run.locked = undefined;
+        testNote = 'Tests first: no change passed the proposed test, so it was dropped.';
+        ({ candidates, winner: passed } = await attempt());
+      }
+      winner = passed;
       if (stats) {
         await saveStats({ octokit, owner, repo, stats, candidates })
           .catch(error => core.warning(`Could not save the model record: ${error.message}`));
@@ -373,14 +415,19 @@ async function main() {
     core.setOutput('model', model.name);
 
     if (target.isTask && sha) {
-      const { data: opened } = await octokit.rest.pulls.create({
-        owner, repo,
-        head: pullRequest.head.ref,
-        base: pullRequest.base.ref,
-        title: `ClaudeCoder: ${pullRequest.title}`,
-        body: [`Task: ${clean(task)}`, `${name} made these changes.${verified}`, ...details].filter(Boolean).join('\n\n')
-      });
-      core.setOutput('pull-request', opened.number);
+      try {
+        const { data: opened } = await octokit.rest.pulls.create({
+          owner, repo,
+          head: pullRequest.head.ref,
+          base: pullRequest.base.ref,
+          title: `ClaudeCoder: ${pullRequest.title}`,
+          body: [`Task: ${clean(task)}`, `${name} made these changes.${verified}`, ...details].filter(Boolean).join('\n\n')
+        });
+        core.setOutput('pull-request', opened.number);
+      } catch (error) {
+        await octokit.rest.git.deleteRef({ owner, repo, ref: `heads/${pullRequest.head.ref}` });
+        throw new Error(`Could not open a pull request; check that Actions may create them. ${error.message}`);
+      }
       return;
     }
 

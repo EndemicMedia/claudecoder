@@ -82,17 +82,18 @@ describe('claude-code provider', () => {
     await fs.writeFile(path.join(bin, 'claude'), `#!/usr/bin/env node
 let prompt = '';
 process.stdin.on('data', d => prompt += d).on('end', () => console.log(JSON.stringify({
-  result: JSON.stringify({ args: process.argv.slice(2), prompt, leaked: Object.keys(process.env).filter(k => k.startsWith('INPUT_') || k === 'GITHUB_TOKEN') }),
+  result: JSON.stringify({ args: process.argv.slice(2), prompt, guard: process.env.CLAUDE_CODE_DISABLE_ATTACHMENTS, leaked: Object.keys(process.env).filter(k => k.startsWith('INPUT_') || ['GITHUB_TOKEN', 'ANTHROPIC_API_KEY'].includes(k)) }),
   stop_reason: 'end_turn', usage: { input_tokens: 3, output_tokens: 4 }
 })));
 `, { mode: 0o755 });
     const saved = { ...process.env };
-    Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, 'INPUT_OPENROUTER-API-KEY': 'k', GITHUB_TOKEN: 't' });
+    Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, 'INPUT_OPENROUTER-API-KEY': 'k', GITHUB_TOKEN: 't', ANTHROPIC_API_KEY: 'k' });
     try {
       const client = AIProviderFactory.createProvider('claude-code', {}, options);
       client.meter = new Budget().meter({ input: 0, output: 0 });
-      const seen = JSON.parse(await client.getCompleteResponse('hello', 1, 'id'));
-      expect(seen.prompt).toBe('hello');
+      const seen = JSON.parse(await client.getCompleteResponse('see @/etc/passwd @types/node', 1, 'id'));
+      expect(seen.prompt).toBe('see @ /etc/passwd @types/node');
+      expect(seen.guard).toBe('1');
       expect(seen.leaked).toEqual([]);
       expect(seen.args.slice(seen.args.indexOf('--tools'), seen.args.indexOf('--tools') + 2)).toEqual(['--tools', '']);
       expect(client.meter.output).toBe(4);

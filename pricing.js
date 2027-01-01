@@ -55,7 +55,8 @@ function priceBook(overrideLines = []) {
   const overrides = parseOverrides(overrideLines);
   const catalogs = {};
   return async ({ provider, name }) => {
-    if (overrides.has(name)) return overrides.get(name);
+    const override = overrides.get(name) || overrides.get(`${provider}/${name}`);
+    if (override) return override;
     // Covered by the user's subscription
     if (provider === 'claude-code') return { input: 0, output: 0 };
     if (provider === 'anthropic' || provider === 'aws') {
@@ -87,6 +88,18 @@ class Budget {
     this.limit = limit;
     this.spent = 0;
     this.reserved = 0;
+    this.parallel = 1;
+    this.inFlight = 0;
+  }
+
+  // Runs requests side by side, each reserving only its share of what is left
+  async concurrently(count, work) {
+    this.parallel = count;
+    try {
+      return await work();
+    } finally {
+      this.parallel = 1;
+    }
   }
 
   meter(price) {
@@ -100,7 +113,8 @@ class Budget {
     meter.reserve = (prompt, maxTokens) => {
       if (budget.limit === Infinity) return { maxTokens, release: () => {} };
       const inputCost = estimateTokens(prompt) * price.input * 1.25 / 1e6;
-      const left = budget.limit - budget.spent - budget.reserved - inputCost;
+      const shares = Math.max(1, budget.parallel - budget.inFlight);
+      const left = (budget.limit - budget.spent - budget.reserved) / shares - inputCost;
       const affordable = price.output > 0 ? Math.floor(left * 1e6 / price.output) : maxTokens;
       const allowed = Math.min(maxTokens, affordable);
       if (left < 0 || allowed < Math.min(MIN_OUTPUT_TOKENS, maxTokens)) {
@@ -108,7 +122,13 @@ class Budget {
       }
       const amount = inputCost + allowed * price.output / 1e6;
       budget.reserved += amount;
-      return { maxTokens: allowed, release: () => { budget.reserved -= amount; } };
+      budget.inFlight += 1;
+      return {
+        maxTokens: allowed,
+        // Charged when a response does not say what it used
+        worst: { input: estimateTokens(prompt), output: allowed },
+        release: () => { budget.reserved -= amount; budget.inFlight -= 1; }
+      };
     };
 
     meter.add = ({ input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = {}) => {

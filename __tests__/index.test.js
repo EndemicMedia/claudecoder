@@ -39,7 +39,9 @@ describe('main', () => {
     octokit = {
       paginate: jest.fn(async fn => (await fn()).data),
       rest: {
+        users: { getAuthenticated: jest.fn(async () => { throw new Error('GITHUB_TOKEN'); }) },
         pulls: {
+          list: jest.fn(async () => ({ data: [] })),
           get: jest.fn(async () => ({ data: pullRequest })),
           listFiles: jest.fn(async () => ({ data: [] })),
           create: jest.fn(async () => ({ data: { number: 5 } }))
@@ -60,8 +62,9 @@ describe('main', () => {
           getRef: jest.fn(async () => ({ data: { object: { sha: 'mainsha' } } }))
         },
         actions: {
-          listWorkflowRunsForRepo: jest.fn(async () => ({ data: { workflow_runs: [{ id: 9, name: 'CI', conclusion: 'failure' }] } })),
-          listJobsForWorkflowRun: jest.fn(async () => ({ data: { jobs: [{ id: 3, name: 'test', conclusion: 'failure' }] } })),
+          listWorkflowRunsForRepo: jest.fn(async () => ({ data: { workflow_runs: [{ id: 9, name: 'CI', conclusion: 'failure', workflow_id: 2, head_repository: { full_name: 'o/r' } }] } })),
+          listJobsForWorkflowRun: jest.fn(async () => ({ data: [{ id: 3, name: 'test', conclusion: 'failure' }] })),
+          getWorkflowRun: jest.fn(async () => ({ data: { workflow_id: 1 } })),
           downloadJobLogsForWorkflowRun: jest.fn(async () => ({ data: 'TypeError: boom' }))
         },
         issues: {
@@ -143,7 +146,7 @@ describe('main', () => {
   });
 
   it('updates its earlier comment', async () => {
-    octokit.rest.issues.listComments.mockResolvedValue({ data: [{ id: 7, user: { type: 'Bot' }, body: '<!-- claudecoder -->\nold' }] });
+    octokit.rest.issues.listComments.mockResolvedValue({ data: [{ id: 7, user: { type: 'Bot', login: 'github-actions[bot]' }, body: '<!-- claudecoder -->\nold' }] });
     await main();
     expect(octokit.rest.issues.updateComment).toHaveBeenCalledWith(expect.objectContaining({ comment_id: 7 }));
   });
@@ -177,7 +180,7 @@ describe('main', () => {
     expect(plan).toMatch(/^<!-- claudecoder-plan head -->\n1\. change a\.js/);
 
     say('/claudecoder approve');
-    const post = (type, body) => octokit.rest.issues.listComments.mockResolvedValue({ data: [{ user: { type }, body }] });
+    const post = (type, body) => octokit.rest.issues.listComments.mockResolvedValue({ data: [{ user: { type, login: type === 'Bot' ? 'github-actions[bot]' : 'someone' }, body }] });
     for (const [type, body] of [['User', plan], ['Bot', plan.replace(' head ', ' older ')]]) {
       post(type, body);
       ask.mockClear();
@@ -198,6 +201,33 @@ describe('main', () => {
     expect(ask.mock.calls[0][0]).toContain('Also: keep it small');
   });
 
+  it.each([
+    ['its own plan', '<!-- claudecoder-plan head -->\nTo build this, comment: /claudecoder approve'],
+    ['a trigger that is not at the start', 'please /claudecoder fix']
+  ])('does not run on %s', async (_, body) => {
+    say(body);
+    await main();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('recognises its comments when using a personal token', async () => {
+    octokit.rest.users.getAuthenticated.mockResolvedValue({ data: { login: 'dev' } });
+    octokit.rest.issues.listComments.mockResolvedValue({ data: [{ id: 8, user: { type: 'User', login: 'dev' }, body: '<!-- claudecoder -->\nold' }] });
+    await main();
+    expect(octokit.rest.issues.updateComment).toHaveBeenCalledWith(expect.objectContaining({ comment_id: 8 }));
+  });
+
+  it('removes the task branch when the pull request cannot be opened', async () => {
+    inputs.task = 'Update the docs';
+    inputs['allow-data-collection'] = 'true';
+    github.context.eventName = 'schedule';
+    github.context.payload = {};
+    octokit.rest.git.deleteRef = jest.fn();
+    octokit.rest.pulls.create.mockRejectedValue(new Error('403'));
+    await main();
+    expect(octokit.rest.git.deleteRef).toHaveBeenCalled();
+  });
+
   it('opens a pull request for a scheduled task', async () => {
     inputs.task = 'Update the docs';
     github.context.eventName = 'schedule';
@@ -210,11 +240,11 @@ describe('main', () => {
   });
 
   it('reads the config file from the base branch and applies matching path rules', async () => {
-    pullRequest.base.sha = 'basesha';
+    pullRequest.base.sha = 'stale';
     octokit.rest.pulls.listFiles.mockResolvedValue({ data: [{ filename: 'docs/x.md' }] });
     config({ models: 'b/general', paths: [{ match: 'docs/**', models: ['b/docs'] }] });
     await main();
-    expect(octokit.rest.repos.getContent).toHaveBeenCalledWith(expect.objectContaining({ ref: 'basesha' }));
+    expect(octokit.rest.repos.getContent).toHaveBeenCalledWith(expect.objectContaining({ ref: 'main' }));
     expect(AIProviderFactory.createProvider.mock.calls[0][2].model).toBe('b/docs');
   });
 

@@ -113,7 +113,7 @@ To use other providers, swap the key and optionally set `models`:
 
 - Only people with **write access** can trigger the action. Bots are ignored unless listed in `allowed-bots`.
 - Pull requests from **forks** and from the default branch are refused.
-- Comments must contain `/claudecoder`.
+- Comments must start with `/claudecoder`.
 - The model sees tracked files at the PR head. Symlinks, binaries, secret-looking files and large files are not sent.
 - It cannot change `.github/`, secret files or files it was not shown. All changes land in one commit, or none do.
 - Secret scanning is pattern based and will not catch everything. Review every commit before merging.
@@ -216,7 +216,7 @@ It may set `models`, `strategy`, `mode`, `context`, `exclude`, `max-cost-usd` (i
 `claude-code/<model>` runs the unmodified Claude Code program, which signs in with the credential you give *it*. This action has no input for a Claude credential.
 
 ```yaml
-    - run: npm install -g @anthropic-ai/claude-code
+    - run: npm install -g @anthropic-ai/claude-code@2.1.358
     - uses: EndemicMedia/claudecoder@v3.0.0
       env:
         CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -226,7 +226,7 @@ It may set `models`, `strategy`, `mode`, `context`, `exclude`, `max-cost-usd` (i
         claude-code-user: your-github-login
 ```
 
-It runs only for events triggered by `claude-code-user`, because a subscription is for its owner's own use. Check [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) before using it. It does not run on schedules.
+Claude Code can read files named with `@` in a prompt; the action switches that off with `CLAUDE_CODE_DISABLE_ATTACHMENTS`, tested with version 2.1.358, so pin the version you install. It runs only for events triggered by `claude-code-user`, because a subscription is for its owner's own use. Check [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) before using it. It does not run on schedules.
 
 ## 🔑 Permissions and data
 
@@ -248,7 +248,7 @@ Your code goes to the model providers you configure, and nowhere else apart from
 | `max-tokens` | `64000` | Maximum output tokens per request |
 | `max-requests` | `10` | Maximum requests per model when output is truncated |
 | `request-timeout` | `900000` | Milliseconds |
-| `trigger-phrase` | `/claudecoder` | Required in comments; empty accepts every comment |
+| `trigger-phrase` | `/claudecoder` | Comments must start with it; empty accepts every comment |
 | `allowed-bots` | none | Bot logins that may trigger the action |
 | `exclude` | none | Extra paths or globs never sent to the model |
 | `max-context-chars` | `1500000` | Cap on repository content sent |

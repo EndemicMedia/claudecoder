@@ -66,6 +66,22 @@ describe('applyChange', () => {
     delete process.env['INPUT_ANTHROPIC-API-KEY'];
   }, 120000);
 
+  it('keeps what setup put in HOME, and restores files the archive lacks', async () => {
+    await create({ 'a.js': '' }, 'test -f "$HOME/dep" && grep -q hidden tests.txt', {
+      setupCommand: 'touch "$HOME/dep"',
+      files: ['a.js', 'tests.txt'],
+      fetchFile: async () => Buffer.from('hidden\n')
+    });
+    expect(sandbox.baseline.ok).toBe(true);
+  }, 120000);
+
+  it('survives huge output and read-only directories', async () => {
+    await create({ 'a.js': '' }, 'mkdir ro && touch ro/x && chmod 500 ro && head -c 40000000 /dev/zero | tr "\\0" a');
+    expect(sandbox.baseline.ok).toBe(true);
+    expect(sandbox.baseline.output.length).toBeLessThanOrEqual(6000);
+    expect(execFileSync('docker', ['ps', '-q']).toString().trim()).toBe('');
+  }, 120000);
+
   it('stops a test that runs too long', async () => {
     await create({ 'a.js': '' }, 'true');
     sandbox.testCommand = 'sleep 300';
