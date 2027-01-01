@@ -1,5 +1,5 @@
 name: ClaudeCoderAction
-description: 'Process pull requests using AWS Bedrock and Claude 3.7 Sonnet to suggest code changes'
+description: 'Turn pull request comments into tested commits with your own AI models and a spending cap'
 branding:
   icon: "cpu"
   color: orange
@@ -8,54 +8,207 @@ inputs:
     description: 'GitHub token'
     required: true
   ai-provider:
-    description: 'AI provider to use (aws or openrouter). Auto-detected if not specified.'
+    description: 'anthropic, aws, openrouter, opencode, opencode-go, synthetic or auto (detected from each model name)'
     required: false
     default: 'auto'
+  models:
+    description: 'Comma-separated models in priority order; the next is tried if one fails. Default depends on which credential is set.'
+    required: false
+    default: ''
+  anthropic-api-key:
+    description: 'Claude API key'
+    required: false
+  openrouter-api-key:
+    description: 'OpenRouter API key'
+    required: false
+  opencode-api-key:
+    description: 'OpenCode API key (Zen credits or Go subscription)'
+    required: false
+  synthetic-api-key:
+    description: 'Synthetic API key'
+    required: false
   aws-access-key-id:
-    description: 'AWS Access Key ID (required for AWS provider)'
+    description: 'AWS Access Key ID (Bedrock)'
     required: false
   aws-secret-access-key:
-    description: 'AWS Secret Access Key (required for AWS provider)'
+    description: 'AWS Secret Access Key (Bedrock)'
+    required: false
+  aws-session-token:
+    description: 'AWS session token, for temporary credentials'
     required: false
   aws-region:
     description: 'AWS Region'
     required: false
     default: 'us-east-1'
-  openrouter-api-key:
-    description: 'OpenRouter API Key (required for OpenRouter provider)'
-    required: false
-  models:
-    description: 'Comma-separated list of models to try in priority order. Use only OpenRouter free models OR only AWS Bedrock models - never mix providers.'
-    required: false
-    default: 'moonshotai/kimi-k2:free'
   required-label:
-    description: 'Label required on PR for processing (default: claudecoder)'
+    description: 'Label required on PR for processing'
     required: false
     default: 'claudecoder'
   max-tokens:
-    description: 'Maximum number of tokens for Claude to generate (up to 128K)'
+    description: 'Maximum output tokens per request'
     required: false
     default: '64000'
   max-requests:
-    description: 'Maximum number of requests to make to AWS Bedrock'
+    description: 'Maximum requests per model when output is truncated'
     required: false
     default: '10'
-  enable-thinking:
-    description: 'Enable Claude''s extended thinking capability (true/false)'
+  effort:
+    description: 'Reasoning effort, e.g. low, medium, high. Accepted values vary by model. Empty uses the model default.'
     required: false
-    default: 'true'
-  thinking-budget:
-    description: 'Token budget for Claude''s thinking process (minimum: 1024)'
-    required: false
-    default: '1024'
-  extended-output:
-    description: 'Enable 128K extended output capability (true/false)'
-    required: false
-    default: 'true'
+    default: ''
   request-timeout:
     description: 'API request timeout in milliseconds'
     required: false
-    default: '3600000'
+    default: '900000'
+  trigger-phrase:
+    description: 'Comments must contain this to be acted on. Empty means every comment.'
+    required: false
+    default: '/claudecoder'
+  allowed-bots:
+    description: 'Comma-separated bot logins that may trigger the action'
+    required: false
+    default: ''
+  exclude:
+    description: 'Extra paths or globs that are never sent to the model'
+    required: false
+    default: ''
+  max-context-chars:
+    description: 'Maximum characters of repository content to send'
+    required: false
+    default: '1500000'
+  allow-data-collection:
+    description: 'Allow free or contributor models, which may train on your code, on private repositories'
+    required: false
+    default: 'false'
+  dry-run:
+    description: 'Report suggested changes without committing them'
+    required: false
+    default: 'false'
+  test-command:
+    description: 'Command that must pass before changes are committed. Runs in a container without network or secrets.'
+    required: false
+    default: ''
+  setup-command:
+    description: 'Installs dependencies before testing, e.g. npm ci. Runs on the unchanged PR head with network access.'
+    required: false
+    default: ''
+  test-image:
+    description: 'Container image for setup-command and test-command'
+    required: false
+    default: 'node:24'
+  test-timeout-minutes:
+    description: 'Time limit for each setup or test run'
+    required: false
+    default: '10'
+  repair-attempts:
+    description: 'How often a model may fix a change that fails the tests'
+    required: false
+    default: '1'
+  strategy:
+    description: 'cascade tries models in order; race runs all at once and commits the cheapest change that passes'
+    required: false
+    default: 'cascade'
+  max-cost-usd:
+    description: 'Spending cap for one run, in USD at list prices'
+    required: false
+    default: ''
+  prices:
+    description: 'Price overrides, one per line: model=input/output in USD per million tokens'
+    required: false
+    default: ''
+  context:
+    description: 'full sends the repository; focused sends relevant files and lets the model ask for more; agent also lets it search'
+    required: false
+    default: 'full'
+  mode:
+    description: 'standard, or ultra: plan, work in parallel, cross-review, then verify'
+    required: false
+    default: 'standard'
+  review-model:
+    description: 'Model that reviews in ultra mode. Default: one from another vendor than the lead.'
+    required: false
+    default: ''
+  tests-first:
+    description: 'Have a model write a failing test before the change (needs test-command)'
+    required: false
+    default: 'false'
+  learn:
+    description: 'With test-command, try the model that has passed most often first'
+    required: false
+    default: 'false'
+  command:
+    description: 'On pull request events: change, or review to only comment'
+    required: false
+    default: 'change'
+  task:
+    description: 'What to do on schedule or workflow_dispatch events; opens a pull request'
+    required: false
+    default: ''
+  claude-code-user:
+    description: 'GitHub login whose own Claude subscription Claude Code uses. claude-code models run only for this user.'
+    required: false
+    default: ''
+  format-command:
+    description: 'Formats changed files in the sandbox before testing; its edits to those files are committed'
+    required: false
+    default: ''
+  security-command:
+    description: 'Scanner run in the sandbox by /claudecoder review security. Its output goes to the model, so have it redact secrets'
+    required: false
+    default: ''
+  auto-fix-ci:
+    description: 'On workflow_run events, fix failed CI of labelled pull requests without being asked'
+    required: false
+    default: 'false'
+  max-auto-fix:
+    description: 'Automatic CI fixes allowed per pull request'
+    required: false
+    default: '2'
+  memory:
+    description: 'Tell the model what was asked and committed earlier on the pull request'
+    required: false
+    default: 'true'
+  routing:
+    description: 'order tries models as listed; difficulty starts with the last one for hard requests'
+    required: false
+    default: 'order'
+  max-agent-steps:
+    description: 'Rounds of reading and searching in context: agent'
+    required: false
+    default: '8'
+  max-cost-usd-per-pr:
+    description: 'Spending limit for one pull request or issue, across runs'
+    required: false
+    default: ''
+  max-cost-usd-monthly:
+    description: 'Spending limit per calendar month, across runs'
+    required: false
+    default: ''
+  track-spend:
+    description: 'Record spending in refs/claudecoder/spend even without a limit'
+    required: false
+    default: 'false'
+  enable-thinking:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+  thinking-budget:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+  extended-output:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+outputs:
+  pull-request:
+    description: 'Number of the pull request opened for a task'
+  cost-usd:
+    description: 'Estimated cost of the run in USD'
+  commit-sha:
+    description: 'SHA of the commit with the changes, if any'
+  model:
+    description: 'Model that produced the result'
 runs:
-  using: "node20"
+  using: "node24"
   main: "dist/index.js"

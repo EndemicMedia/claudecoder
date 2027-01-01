@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
+### Added
+- Commit subjects written by the model, inline review comments and `review security`
+- `stages`, issue to pull request, automatic CI fixing
+- `format-command`, `security-command`, patch edits, agent context, memory
+- Difficulty routing, spending limits per pull request and month, `.claudecoderignore`
+- `test-command`: changes are committed only if they pass, in a container without network or secrets
+- Repair after failed tests, then escalation to the next model; `strategy: race`
+- Cost table per model, `max-cost-usd` and `prices`
+- `context: focused`, and prompt caching for Claude
+- Claude API, OpenCode Zen, OpenCode Go and Synthetic providers
+- Model fallback: the next model in `models` is tried when one fails
+- `effort` and `aws-session-token` inputs
+
+### Changed
+- Default models refreshed; Claude calls use the Anthropic SDKs with streaming
+- AWS Bedrock now needs Claude 4.7 or later
+- Runs on Node 24; no checkout step is needed
+- A new response format replaces the git command format
+- The default model follows paid or subscription keys before OpenRouter
+- One status comment per PR; new `dry-run`, `exclude` and `max-context-chars` inputs
+- `enable-thinking`, `thinking-budget` and `extended-output` are deprecated and ignored
+
+### Security
+- Only users with write access can trigger the action; forks and the default branch are refused
+- Comments need the `/claudecoder` trigger phrase
+- Secret files, secret values and symlinks are not sent; workflow and secret files cannot be changed
+- Free and contributor models need `allow-data-collection` on private repositories
+
+### Fixed
+- Files could receive another file's content, or commands inside file content were run
+- Comment runs read the default branch instead of the PR head
+- Changes are now one commit, and partial responses are never committed
+- Requests include the PR title, description, diff and review comment location
+- The "changes applied" comment was posted even when nothing changed
+- Part of the OpenRouter API key was written to the log
+- API failures were swallowed and reported as success
+- Bedrock credentials without `models` selected an OpenRouter model
+- File indentation was stripped before sending it to the model
+- Repository files named `utils.js`, `bedrock-client.js`, `github-client.js` and `pr-processor.js` were hidden from the model
+
 ## [2.1.0] - 2025-08-09
 
 ### Added
