@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `test-command`: changes are committed only if they pass, in a container without network or secrets
+- Repair after failed tests, then escalation to the next model; `strategy: race`
+- Cost table per model, `max-cost-usd` and `prices`
+- `context: focused`, and prompt caching for Claude
 - Claude API, OpenCode Zen, OpenCode Go and Synthetic providers
 - Model fallback: the next model in `models` is tried when one fails
 - `effort` and `aws-session-token` inputs

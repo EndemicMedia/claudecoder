@@ -30,11 +30,21 @@ class AnthropicClient extends BaseClient {
       : new Anthropic({ ...common, apiKey: credentials.anthropicApiKey });
   }
 
+  // The repository part is the same on every request of a run, so cache it
+  content(prompt) {
+    const prefix = this.cachePrefix;
+    if (!prefix || !prompt.startsWith(prefix) || prompt.length === prefix.length) return prompt;
+    return [
+      { type: 'text', text: prefix, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: prompt.slice(prefix.length) }
+    ];
+  }
+
   async invoke(prompt) {
     const params = {
       model: this.model,
-      max_tokens: this.maxTokens,
-      messages: [{ role: 'user', content: prompt }]
+      max_tokens: this.requestTokens ?? this.maxTokens,
+      messages: [{ role: 'user', content: this.content(prompt) }]
     };
     if (this.effort) params.output_config = { effort: this.effort };
 
@@ -58,7 +68,12 @@ class AnthropicClient extends BaseClient {
     return {
       text: message.content.filter(block => block.type === 'text').map(block => block.text).join(''),
       truncated: message.stop_reason === 'max_tokens',
-      usage: { input: message.usage?.input_tokens, output: message.usage?.output_tokens }
+      usage: {
+        input: message.usage?.input_tokens,
+        output: message.usage?.output_tokens,
+        cacheRead: message.usage?.cache_read_input_tokens || 0,
+        cacheWrite: message.usage?.cache_creation_input_tokens || 0
+      }
     };
   }
 }

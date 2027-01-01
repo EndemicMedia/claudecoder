@@ -84,6 +84,42 @@ inputs:
     description: 'Report suggested changes without committing them'
     required: false
     default: 'false'
+  test-command:
+    description: 'Command that must pass before changes are committed. Runs in a container without network or secrets.'
+    required: false
+    default: ''
+  setup-command:
+    description: 'Installs dependencies before testing, e.g. npm ci. Runs on the unchanged PR head with network access.'
+    required: false
+    default: ''
+  test-image:
+    description: 'Container image for setup-command and test-command'
+    required: false
+    default: 'node:24'
+  test-timeout-minutes:
+    description: 'Time limit for each setup or test run'
+    required: false
+    default: '10'
+  repair-attempts:
+    description: 'How often a model may fix a change that fails the tests'
+    required: false
+    default: '1'
+  strategy:
+    description: 'cascade tries models in order; race runs all at once and commits the cheapest change that passes'
+    required: false
+    default: 'cascade'
+  max-cost-usd:
+    description: 'Spending cap for one run, in USD at list prices'
+    required: false
+    default: ''
+  prices:
+    description: 'Price overrides, one per line: model=input/output in USD per million tokens'
+    required: false
+    default: ''
+  context:
+    description: 'full sends the repository; focused sends relevant files and lets the model ask for more'
+    required: false
+    default: 'full'
   enable-thinking:
     description: 'Deprecated and ignored. Use effort instead.'
     required: false
@@ -97,6 +133,8 @@ inputs:
     required: false
     deprecationMessage: 'Deprecated and ignored. Use effort instead.'
 outputs:
+  cost-usd:
+    description: 'Estimated cost of the run in USD'
   commit-sha:
     description: 'SHA of the commit with the changes, if any'
   model:

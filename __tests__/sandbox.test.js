@@ -1,0 +1,76 @@
+const fs = require('fs').promises;
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { Sandbox, applyChange } = require('../sandbox');
+
+const IMAGE = 'node:24-slim';
+
+function dockerAvailable() {
+  try {
+    execFileSync('docker', ['image', 'inspect', IMAGE], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const temp = () => fs.mkdtemp(path.join(os.tmpdir(), 'cc-test-'));
+
+describe('applyChange', () => {
+  it('refuses to write through a symlink', async () => {
+    const dir = await temp();
+    const outside = await temp();
+    await fs.symlink(outside, path.join(dir, 'link'));
+    await expect(applyChange(dir, { path: 'link/x', content: '1' })).rejects.toThrow('symlink');
+    await expect(fs.readdir(outside)).resolves.toEqual([]);
+  });
+});
+
+// These run real containers and are skipped where the image is not present
+(dockerAvailable() ? describe : describe.skip)('Sandbox', () => {
+  let sandbox;
+
+  const archive = async files => {
+    const source = await temp();
+    await fs.mkdir(path.join(source, 'repo-abc'));
+    for (const [name, content] of Object.entries(files)) {
+      await fs.writeFile(path.join(source, 'repo-abc', name), content);
+    }
+    execFileSync('tar', ['-czf', path.join(source, 'a.tar.gz'), '-C', source, 'repo-abc']);
+    return fs.readFile(path.join(source, 'a.tar.gz'));
+  };
+
+  const create = async (files, testCommand, extra = {}) => {
+    const data = await archive(files);
+    sandbox = new Sandbox({ testCommand, image: IMAGE, timeout: 60000, fetchArchive: async () => data, ...extra });
+    // The image is already present, so no registry is needed
+    await sandbox.prepare();
+    return sandbox;
+  };
+
+  afterEach(async () => sandbox?.cleanup());
+
+  it('judges a change by the test command and leaves the base untouched', async () => {
+    await create({ 'value.txt': 'old\n' }, 'grep -q new value.txt', { setupCommand: 'echo ok > installed.txt' });
+    expect(sandbox.baseline.ok).toBe(false);
+    await expect(sandbox.verify([{ path: 'value.txt', content: 'new\n' }])).resolves.toMatchObject({ ok: true });
+    await expect(sandbox.verify([])).resolves.toMatchObject({ ok: false });
+  }, 120000);
+
+  it('gives candidate code no network and none of the secrets', async () => {
+    process.env['INPUT_ANTHROPIC-API-KEY'] = 'super-secret-value';
+    await create({ 'a.js': '' }, 'env; node -e "fetch(\'https://example.com\').then(()=>console.log(\'ONLINE\'),()=>console.log(\'OFFLINE\'))"');
+    expect(sandbox.baseline.output).toContain('OFFLINE');
+    expect(sandbox.baseline.output).not.toContain('super-secret-value');
+    delete process.env['INPUT_ANTHROPIC-API-KEY'];
+  }, 120000);
+
+  it('stops a test that runs too long', async () => {
+    await create({ 'a.js': '' }, 'true');
+    sandbox.testCommand = 'sleep 300';
+    sandbox.timeout = 5000;
+    await expect(sandbox.verify([])).resolves.toMatchObject({ ok: false, timedOut: true });
+    expect(execFileSync('docker', ['ps', '-q']).toString().trim()).toBe('');
+  }, 120000);
+});

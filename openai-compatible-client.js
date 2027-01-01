@@ -41,7 +41,7 @@ class OpenAICompatibleClient extends BaseClient {
     const data = {
       model: this.model,
       messages: [{ role: 'user', content: prompt }],
-      max_tokens: this.maxTokens,
+      max_tokens: this.requestTokens ?? this.maxTokens,
       stream: true,
       stream_options: { include_usage: true }
     };

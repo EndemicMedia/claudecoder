@@ -61,7 +61,7 @@ describe('main', () => {
     };
     github.getOctokit.mockReturnValue(octokit);
     ask = jest.fn(answer);
-    AIProviderFactory.createProvider.mockReturnValue({ getCompleteResponse: ask, usage: { input: 5, output: 2 } });
+    AIProviderFactory.createProvider.mockReturnValue({ getCompleteResponse: ask });
   });
 
   const comment = () => octokit.rest.issues.createComment.mock.calls[0][0].body;
@@ -118,7 +118,7 @@ describe('main', () => {
     ask.mockRejectedValue(new Error('down'));
     await main();
     expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining('All models failed'));
-    expect(comment()).toContain('could not complete');
+    expect(comment()).toContain('All models failed');
   });
 
   it('skips free models on private repositories unless allowed', async () => {

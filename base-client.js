@@ -8,19 +8,22 @@ const END_MARKER = 'END_OF_SUGGESTIONS';
  * to { text, truncated, usage }, where truncated means the output limit was hit.
  */
 class BaseClient {
-  constructor() {
-    this.usage = { input: 0, output: 0 };
-  }
-
   async getCompleteResponse(initialPrompt, maxRequests, id) {
     let done = '';
     let prompt = initialPrompt;
 
     for (let request = 1; request <= maxRequests; request++) {
       core.info(`Making request ${request} to ${this.label}...`);
-      const { text, truncated, usage } = await this.invoke(prompt);
-      this.usage.input += usage?.input || 0;
-      this.usage.output += usage?.output || 0;
+      const reservation = this.meter?.reserve(prompt, this.maxTokens);
+      this.requestTokens = reservation?.maxTokens ?? this.maxTokens;
+      let result;
+      try {
+        result = await this.invoke(prompt);
+      } finally {
+        reservation?.release();
+      }
+      const { text, truncated, usage } = result;
+      this.meter?.add(usage);
 
       if (!truncated) return done + text;
 

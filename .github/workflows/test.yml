@@ -16,6 +16,8 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm install
+      - name: Pull the image for the sandbox tests
+        run: docker pull -q node:24-slim
       - name: Run unit tests
         run: npx jest --config=jest.config.js
       - name: Run test coverage

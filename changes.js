@@ -90,4 +90,11 @@ function parseChanges(response, id, repository, knownSecrets) {
   return { changes: result, explanation: prose.replace('END_OF_SUGGESTIONS', '').trim() };
 }
 
-module.exports = { scan, parseChanges, instructions };
+// Files the model asks to see, in focused context mode
+const requestedFiles = (response, id) =>
+  [...response.matchAll(new RegExp(`^<<<NEED ${id} (.+?)>>>\\r?$`, 'gm'))].map(m => m[1].trim());
+
+const needInstructions = id => `If you need to read files that are listed but not shown, reply with only these lines, one per file, and nothing else:
+<<<NEED ${id} path/to/file>>>`;
+
+module.exports = { scan, parseChanges, instructions, requestedFiles, needInstructions };

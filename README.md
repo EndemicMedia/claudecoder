@@ -38,6 +38,8 @@ ClaudeCoder is a GitHub Action that reads your repository and a pull request des
 
 - 🤖 **Multi-Provider** - Claude API, AWS Bedrock, OpenRouter, OpenCode Zen, OpenCode Go and Synthetic
 - 📊 **Model fallback** - List models in priority order; the next is tried if one fails
+- ✅ **Verified changes** - Commit only what passes your test command, with automatic repair
+- 💵 **Spending control** - A cost table on every PR and a per-run cap
 - 🔄 **Seamless GitHub Integration** - Works directly within your existing GitHub workflow with zero disruption to your development process
 - 🛠️ **Configurable** - Models, token limits, reasoning effort, timeouts and the trigger label
 - 🔍 **Context-Aware** - Analyzes your entire repository to ensure changes align with your existing codebase
@@ -124,6 +126,30 @@ To use other providers, swap the key and optionally set `models`:
 
 Commits made with `GITHUB_TOKEN` do not start other workflows. To run CI on them, pass a GitHub App or personal access token as `github-token`.
 
+## ✅ Verify before committing
+
+```yaml
+        models: "opencode-go/glm-5.3,claude-opus-5-6"   # cheap first, strong if tests fail
+        setup-command: npm ci
+        test-command: npm test
+        max-cost-usd: "1.00"
+```
+
+- `setup-command` runs once on the unchanged PR head, with network access.
+- `test-command` runs in a fresh copy with each candidate change, in a Docker container with **no network and none of your secrets**. It needs a Linux runner with Docker, such as `ubuntu-latest`.
+- A change that needs a new dependency will fail the tests, because candidate code never gets network access.
+- A failed change goes back to the model with the test output (`repair-attempts`), then to the next model. If nothing passes, nothing is committed.
+- `strategy: race` runs all models at once and commits the cheapest change that passes. You pay for every model.
+- Tests can only prove what they check. Review the commit.
+
+## 💵 Costs
+
+The status comment lists tokens and estimated cost for each model. Estimates use list prices (Claude API prices for Bedrock, and list price for subscription providers), so they can differ from your bill.
+
+`max-cost-usd` caps one run. Before each request the action estimates the input cost and lowers the output limit to fit. The input estimate is approximate and failed requests are not counted, so also set a limit with your provider. Models with an unknown price are skipped under a cap; add them with `prices`.
+
+`context: focused` sends changed and mentioned files, their neighbours and top-level manifests. The model can ask for more. Claude requests also cache the repository part of the prompt.
+
 ## ⚙️ Configuration
 
 | Input | Default | Description |
@@ -140,6 +166,14 @@ Commits made with `GITHUB_TOKEN` do not start other workflows. To run CI on them
 | `max-context-chars` | `1500000` | Cap on repository content sent |
 | `allow-data-collection` | `false` | Allow models that may train on private code |
 | `dry-run` | `false` | Comment the suggestions without committing |
+| `test-command`, `setup-command` | none | See Verify before committing |
+| `test-image` | `node:24` | Container image for both commands |
+| `test-timeout-minutes` | `10` | Limit for each setup or test run |
+| `repair-attempts` | `1` | Repairs per model after failed tests |
+| `strategy` | `cascade` | `cascade` or `race` |
+| `max-cost-usd` | none | Spending cap for one run |
+| `prices` | none | `model=input/output` per line, USD per million tokens |
+| `context` | `full` | `full` or `focused` |
 | `required-label` | `claudecoder` | PR label that enables processing |
 | `aws-region`, `aws-session-token` | `us-east-1`, none | Bedrock settings |
 
