@@ -4,10 +4,20 @@ const { AIProviderFactory } = require('./ai-provider');
 const { ModelSelector } = require('./model-selector');
 const { getRepositoryContent } = require('./utils');
 
-// Default MAX_REQUESTS is now defined through the input parameter
-
-function minifyContent(content) {
-  return content.replace(/\s+/g, ' ').trim();
+// Tries each model in priority order until one answers
+async function askModels(models, credentials, options, prompt, maxRequests) {
+  const failures = [];
+  for (const model of models) {
+    try {
+      const client = AIProviderFactory.createProvider(model.provider, credentials, { ...options, model: model.name });
+      const response = await client.getCompleteResponse(prompt, maxRequests);
+      return { response, model };
+    } catch (error) {
+      core.warning(`${model.displayName} failed: ${error.message}`);
+      failures.push(`${model.displayName}: ${error.message}`);
+    }
+  }
+  throw new Error(`All models failed. ${failures.join('; ')}`);
 }
 
 async function main() {
@@ -15,49 +25,30 @@ async function main() {
     const token = core.getInput('github-token', { required: true });
     const octokit = github.getOctokit(token);
 
-    // Get provider configuration
-    let aiProvider = core.getInput('ai-provider') || 'auto';
-    
-    // Get all credential inputs
     const credentials = {
+      anthropicApiKey: core.getInput('anthropic-api-key'),
       awsAccessKeyId: core.getInput('aws-access-key-id'),
       awsSecretAccessKey: core.getInput('aws-secret-access-key'),
+      awsSessionToken: core.getInput('aws-session-token'),
       awsRegion: core.getInput('aws-region') || 'us-east-1',
-      openrouterApiKey: core.getInput('openrouter-api-key')
+      openrouterApiKey: core.getInput('openrouter-api-key'),
+      opencodeApiKey: core.getInput('opencode-api-key'),
+      syntheticApiKey: core.getInput('synthetic-api-key')
     };
-    
-    // Parse models from input
-    const modelsInput = core.getInput('models');
-    const modelSelector = new ModelSelector(modelsInput);
-    
-    // For now, just use the first model (no fallback yet)
-    const selectedModel = modelSelector.getAllModels()[0];
-    core.info(`Selected model: ${selectedModel.displayName}`);
-    
-    // Set provider based on the selected model's provider if auto-detect
-    if (aiProvider === 'auto') {
-      aiProvider = selectedModel.provider;
-      core.info(`Auto-detected provider: ${aiProvider} (based on selected model)`);
-    }
-    
-    // Get configurable parameters from action inputs
-    const maxTokens = parseInt(core.getInput('max-tokens') || '64000', 10);
-    const maxRequests = parseInt(core.getInput('max-requests') || '10', 10);
-    const enableThinking = core.getInput('enable-thinking') === 'true';
-    const thinkingBudget = parseInt(core.getInput('thinking-budget') || '1024', 10);
-    const extendedOutput = core.getInput('extended-output') === 'true';
-    const requestTimeout = parseInt(core.getInput('request-timeout') || '3600000', 10);
-    const requiredLabel = core.getInput('required-label') || 'claudecoder';
 
-    // Initialize AI provider with configurable options including the selected model
-    const aiClient = AIProviderFactory.createProvider(aiProvider, credentials, {
-      maxTokens,
-      enableThinking,
-      thinkingBudget,
-      extendedOutput,
-      requestTimeout,
-      model: selectedModel.name
-    });
+    const models = new ModelSelector(
+      core.getInput('models'),
+      (core.getInput('ai-provider') || 'auto').toLowerCase(),
+      credentials
+    ).getAllModels();
+
+    const options = {
+      maxTokens: parseInt(core.getInput('max-tokens') || '64000', 10),
+      effort: core.getInput('effort'),
+      requestTimeout: parseInt(core.getInput('request-timeout') || '3600000', 10)
+    };
+    const maxRequests = parseInt(core.getInput('max-requests') || '10', 10);
+    const requiredLabel = core.getInput('required-label') || 'claudecoder';
 
     const context = github.context;
     const { owner, repo } = context.repo;
@@ -94,7 +85,7 @@ async function main() {
           owner,
           repo,
           issue_number: pull_number,
-          body: `This PR was not processed by Claude 3.7 Sonnet because it doesn't have the required '${requiredLabel}' label. Add this label if you want AI assistance.`,
+          body: `This PR was not processed by ClaudeCoder because it doesn't have the required '${requiredLabel}' label. Add this label if you want AI assistance.`,
         });
       } else {
         core.info("Skipping comment creation in local test mode.");
@@ -108,7 +99,7 @@ async function main() {
     const repoContent = await getRepositoryContent();
 
     const repoContentString = Object.entries(repoContent)
-      .map(([file, content]) => `File: ${file}\n\n${minifyContent(content)}`)
+      .map(([file, content]) => `File: ${file}\n\n${content}`)
       .join('\n\n---\n\n');
 
     let promptText;
@@ -123,7 +114,7 @@ async function main() {
       Below is the current structure and content of the repository, followed by the latest comment or pull request description.
       Please analyze the repository content and the provided text, then suggest appropriate changes.
 
-      Repository content (minified):
+      Repository content:
       ${repoContentString}
       
       Description/Comment:
@@ -145,22 +136,22 @@ async function main() {
       Base branch: ${pullRequest.base.ref}
     `;
 
-    core.info(`Sending initial request to Claude 3.7 Sonnet via ${aiProvider.toUpperCase()}...`);
-    const claudeResponse = await aiClient.getCompleteResponse(initialPrompt, null, maxRequests);
-    core.info(`Received complete response from Claude 3.7 Sonnet via ${aiProvider.toUpperCase()}. Processing...`);
+    const { response: aiResponse, model } = await askModels(models, credentials, options, initialPrompt, maxRequests);
+    core.info(`Received complete response from ${model.displayName}. Processing...`);
 
-    const commands = claudeResponse.split('\n').filter(cmd => cmd.trim().startsWith('git'));
+    const commands = aiResponse.split('\n').filter(cmd => cmd.trim().startsWith('git'));
+    let changedFiles = 0;
     for (const command of commands) {
       if (command.startsWith('git add')) {
         const filePath = command.split(' ').pop();
-        const contentStart = claudeResponse.indexOf('<<<EOF', claudeResponse.indexOf(command));
-        const contentEnd = claudeResponse.indexOf('EOF>>>', contentStart);
+        const contentStart = aiResponse.indexOf('<<<EOF', aiResponse.indexOf(command));
+        const contentEnd = aiResponse.indexOf('EOF>>>', contentStart);
         if (contentStart === -1 || contentEnd === -1) {
           core.error(`Invalid content markers for file: ${filePath}`);
           continue;
         }
-        console.log('command', command);
-        const content = claudeResponse.slice(contentStart + 6, contentEnd).trim();
+        core.debug(command);
+        const content = aiResponse.slice(contentStart + 6, contentEnd).trim();
         
         if (!isLocalTest) {
           try {
@@ -177,7 +168,7 @@ async function main() {
               owner,
               repo,
               path: filePath,
-              message: `Apply changes suggested by Claude 3.7 Sonnet`,
+              message: `Apply changes suggested by ${model.name}`,
               content: Buffer.from(content).toString('base64'),
               sha: fileData.sha,
               branch: pullRequest.head.ref,
@@ -189,7 +180,7 @@ async function main() {
                 owner,
                 repo,
                 path: filePath,
-                message: `Create file suggested by Claude 3.7 Sonnet`,
+                message: `Create file suggested by ${model.name}`,
                 content: Buffer.from(content).toString('base64'),
                 branch: pullRequest.head.ref,
               });
@@ -217,24 +208,18 @@ async function main() {
           }
         }
         
-        console.log('createOrUpdateFileContents', filePath);
+        changedFiles++;
         core.info(`Updated ${filePath}`);
       }
     }
 
     if (!isLocalTest) {
-      const { data: files } = await octokit.rest.pulls.listFiles({
-        owner,
-        repo,
-        pull_number,
-      });
-      
-      if (files.length > 0) {
+      if (changedFiles > 0) {
         await octokit.rest.issues.createComment({
           owner,
           repo,
           issue_number: pull_number,
-          body: "Changes suggested by Claude 3.7 Sonnet have been applied to this PR based on the latest comment. Please review the changes.",
+          body: `Changes suggested by ${model.name} have been applied to this PR. Please review the changes.`,
         });
       } else {
         core.info("No changes to commit.");
@@ -242,7 +227,7 @@ async function main() {
           owner,
           repo,
           issue_number: pull_number,
-          body: "Claude 3.7 Sonnet analyzed the latest comment and the repository content but did not suggest any changes.",
+          body: `${model.name} analyzed the request and the repository content but did not suggest any changes.`,
         });
       }
     } else {
@@ -254,4 +239,8 @@ async function main() {
   }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { main };

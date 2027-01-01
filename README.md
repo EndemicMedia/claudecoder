@@ -26,7 +26,7 @@
 
 ## Overview
 
-ClaudeCoder is a GitHub Action that automatically processes pull requests using **multiple AI providers** (AWS Bedrock, OpenRouter) with **intelligent model selection** to suggest code changes. It analyzes your repository content and pull request descriptions to provide intelligent code suggestions, enhancing your development workflow.
+ClaudeCoder is a GitHub Action that reads your repository and a pull request description or comment, then commits the suggested code changes to the PR branch. It works with the Claude API, AWS Bedrock, OpenRouter, OpenCode (Zen and Go) and Synthetic.
 
 <p align="center">
   <a href="https://github.com/EndemicMedia/claudecoder" class="btn primary">Get Started</a>
@@ -36,52 +36,38 @@ ClaudeCoder is a GitHub Action that automatically processes pull requests using 
 
 ## ✨ Features
 
-- 🤖 **Multi-Provider AI Support** - Choose between AWS Bedrock and OpenRouter with automatic provider detection based on model selection
-- 📊 **Intelligent Model Selection** - Priority-based model fallback system with support for multiple Claude models and free OpenRouter models
+- 🤖 **Multi-Provider** - Claude API, AWS Bedrock, OpenRouter, OpenCode Zen, OpenCode Go and Synthetic
+- 📊 **Model fallback** - List models in priority order; the next is tried if one fails
 - 🔄 **Seamless GitHub Integration** - Works directly within your existing GitHub workflow with zero disruption to your development process
-- 🛠️ **Highly Configurable** - Customize token limits, thinking capabilities, response handling, model selection, and more to fit your team's specific needs
+- 🛠️ **Configurable** - Models, token limits, reasoning effort, timeouts and the trigger label
 - 🔍 **Context-Aware** - Analyzes your entire repository to ensure changes align with your existing codebase
-- 💰 **Cost Flexibility** - Use free OpenRouter models or premium AWS Bedrock models based on your needs and budget
+- 💰 **Cost Flexibility** - Free OpenRouter models, flat-rate subscriptions or pay-per-token
 - **Accelerated Development** - Save time on routine code changes and let your team focus on strategic work
-- 🔒 **Security-Focused** - Your code stays within your chosen AI provider environment (AWS or OpenRouter)
+- 🔒 **Know where code goes** - Your repository contents are sent to the provider you choose
 
-## 📋 Prerequisites
+## 📋 Providers
 
-Before you can use ClaudeCoderAction, you need **one of the following**:
+| Provider | Credential input | Model format | Default model |
+|---|---|---|---|
+| OpenRouter | `openrouter-api-key` | `vendor/model` | `z-ai/glm-5.3:free`, then `openrouter/free` |
+| Claude API | `anthropic-api-key` | `claude-*` | `claude-opus-5-6` |
+| OpenCode Go (subscription) | `opencode-api-key` | `opencode-go/<id>` | `opencode-go/glm-5.3` |
+| OpenCode Zen (pay per token) | `opencode-api-key` | `opencode/<id>` | `opencode/glm-5.3` |
+| Synthetic | `synthetic-api-key` | `syn:*`, `hf:*` or `synthetic/<id>` | `syn:large:text` |
+| AWS Bedrock | `aws-access-key-id`, `aws-secret-access-key` | `global.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
 
-### Option 1: AWS Bedrock (Premium Models)
-1. An AWS account with access to AWS Bedrock
-2. AWS credentials (Access Key ID and Secret Access Key) with permissions to invoke AWS Bedrock
-3. Access to Claude models in your AWS Bedrock region
+The provider is detected from each model name. With no `models` input, the default follows the credential you set (in the order of the table, if several are set).
 
-### Option 2: OpenRouter (Free & Premium Models)
-1. An OpenRouter account (free signup at [openrouter.ai](https://openrouter.ai))
-2. OpenRouter API key with access to free or paid models
-3. No additional setup required - works immediately
-
-### Common Requirements
-- A GitHub repository where you want to use this action
-- Basic understanding of GitHub Actions and workflows
+Notes:
+- **OpenCode free models do not work here.** OpenCode only serves them to its own client. Use a Go subscription or Zen credits.
+- OpenCode and Synthetic models must support the Chat Completions API.
+- AWS Bedrock needs Claude 4.7 or later, with model access enabled in your account.
+- Free models can log or train on what you send. Check the provider's terms before using them on private code.
 
 ## 🛠️ Setup
 
-### 1. Add Required Secrets
+Add your provider's API key as a repository secret, then create `.github/workflows/claudecoder.yml`:
 
-**For AWS Bedrock:**
-- `AWS_ACCESS_KEY_ID`: Your AWS Access Key ID
-- `AWS_SECRET_ACCESS_KEY`: Your AWS Secret Access Key
-
-**For OpenRouter:**
-- `OPENROUTER_API_KEY`: Your OpenRouter API key
-
-**Optional:**
-- `MODELS`: Comma-separated list of models in priority order (auto-detects provider)
-
-### 2. Create Workflow File
-
-Create a workflow file (e.g., `.github/workflows/claudecoder.yml`) with one of the following configurations:
-
-#### Option A: OpenRouter (Free Models - Recommended)
 ```yaml
 name: ClaudeCoder
 
@@ -95,74 +81,30 @@ on:
 
 jobs:
   process-pr:
-    if: contains(github.event.pull_request.labels.*.name, 'claudecoder')
-    permissions: write-all
+    if: contains(github.event.pull_request.labels.*.name || github.event.issue.labels.*.name, 'claudecoder')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    - name: ClaudeCoderAction
-      uses: EndemicMedia/claudecoder@v2.1.0
+    - uses: actions/checkout@v7
       with:
-        openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+        ref: ${{ github.event.pull_request.head.sha || format('refs/pull/{0}/head', github.event.issue.number) }}
+    - uses: EndemicMedia/claudecoder@v2  # use a release that includes the providers you need
+      with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
-        # Uses free Kimi K2 model by default - no cost!
+        openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
-#### Option B: AWS Bedrock (Premium Models)
+> ⚠️ Anyone who can comment on a labeled PR can make the action commit to its branch. On public repositories, also restrict the job by `author_association`.
+
+To use other providers, swap the key and optionally set `models`:
+
 ```yaml
-name: ClaudeCoder
-
-on:
-  pull_request:
-    types: [opened, edited, labeled]
-  pull_request_review_comment:
-    types: [created, edited]
-  issue_comment:
-    types: [created, edited]
-
-jobs:
-  process-pr:
-    if: contains(github.event.pull_request.labels.*.name, 'claudecoder')
-    permissions: write-all
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v3
-    - name: ClaudeCoderAction
-      uses: EndemicMedia/claudecoder@v2.1.0
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-```
-
-#### Option C: Custom Model Selection
-```yaml
-name: ClaudeCoder
-
-on:
-  pull_request:
-    types: [opened, edited, labeled]
-  pull_request_review_comment:
-    types: [created, edited]
-  issue_comment:
-    types: [created, edited]
-
-jobs:
-  process-pr:
-    if: contains(github.event.pull_request.labels.*.name, 'claudecoder')
-    permissions: write-all
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v3
-    - name: ClaudeCoderAction
-      uses: EndemicMedia/claudecoder@v2.1.0
-      with:
-        # Provider auto-detected from first model
-        openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        models: ${{ secrets.MODELS }} # e.g., "google/gemini-2.0-flash-exp:free,moonshotai/kimi-k2:free"
-        github-token: ${{ secrets.GITHUB_TOKEN }}
+        opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
+        synthetic-api-key: ${{ secrets.SYNTHETIC_API_KEY }}
+        models: "opencode-go/kimi-k3,synthetic/syn:large:text"
 ```
 
 ## ▶️ Usage
@@ -171,7 +113,7 @@ ClaudeCoderAction will automatically run on pull requests that have the "claudec
 
 1. Verify that the PR has the required label (default: "claudecoder")
 2. Analyze the repository content and the pull request description
-3. Generate code suggestions using Claude 3.7 Sonnet
+3. Generate code suggestions using the selected model
 4. Apply the suggested changes to the pull request branch
 5. Add a comment to the pull request with a summary of the changes
 
@@ -182,68 +124,18 @@ To use ClaudeCoder on a pull request:
 
 ## ⚙️ Configuration
 
-### AI Provider Configuration
-- `ai-provider`: AI provider to use (`aws`, `openrouter`, or `auto` for auto-detection based on model)
-- `models`: Comma-separated list of models in priority order (auto-detects provider from first model)
-- `aws-access-key-id`: AWS Access Key ID (required for AWS Bedrock)
-- `aws-secret-access-key`: AWS Secret Access Key (required for AWS Bedrock)  
-- `aws-region`: AWS region to use (default: `us-east-1`)
-- `openrouter-api-key`: OpenRouter API key (required for OpenRouter)
+| Input | Default | Description |
+|---|---|---|
+| `models` | per provider | Comma-separated, in priority order |
+| `ai-provider` | `auto` | Force `anthropic`, `aws`, `openrouter`, `opencode`, `opencode-go` or `synthetic` |
+| `effort` | model default | Reasoning effort; accepted values vary by model |
+| `max-tokens` | `64000` | Maximum output tokens per request |
+| `max-requests` | `10` | Maximum requests per model when output is truncated |
+| `request-timeout` | `3600000` | Milliseconds |
+| `required-label` | `claudecoder` | PR label that enables processing |
+| `aws-region`, `aws-session-token` | `us-east-1`, none | Bedrock settings |
 
-### Model Selection Examples
-```yaml
-# OpenRouter free models only (recommended)
-models: "moonshotai/kimi-k2:free,google/gemini-2.0-flash-exp:free,deepseek/deepseek-r1-0528:free"
-
-# AWS Bedrock models only  
-models: "us.anthropic.claude-3-7-sonnet-20250219-v1:0,anthropic.claude-3-haiku-20240307-v1:0"
-
-# Single model (no fallback)
-models: "moonshotai/kimi-k2:free"
-```
-
-### Basic Configuration  
-- `max-requests`: Maximum number of requests to make (default: `10`)
-- `required-label`: Label required on PR for processing (default: `claudecoder`)
-
-### Advanced AI Configuration
-- `max-tokens`: Maximum number of tokens for AI to generate (default: `64000`, up to 128K)
-- `enable-thinking`: Enable extended thinking capability (default: `true`)
-- `thinking-budget`: Token budget for thinking process (default: `1024`)
-- `extended-output`: Enable 128K extended output capability (default: `true`)  
-- `request-timeout`: API request timeout in milliseconds (default: `3600000` - 60 minutes)
-
-### Example Configurations
-
-#### OpenRouter with Custom Models and Settings
-```yaml
-- uses: EndemicMedia/claudecoder@v2.1.0
-  with:
-    openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
-    models: "google/gemini-2.0-flash-exp:free,moonshotai/kimi-k2:free"
-    max-requests: 5
-    max-tokens: 32000
-    enable-thinking: true
-    thinking-budget: 2000
-    required-label: 'ai-review'
-```
-
-#### AWS Bedrock with Custom Configuration
-```yaml
-- uses: EndemicMedia/claudecoder@v2.1.0
-  with:
-    aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-    aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-    aws-region: eu-west-1
-    models: "us.anthropic.claude-3-7-sonnet-20250219-v1:0"
-    max-requests: 5
-    max-tokens: 32000
-    enable-thinking: true
-    thinking-budget: 2000
-    extended-output: true
-    request-timeout: 1800000
-    required-label: 'ai-review'
-```
+`enable-thinking`, `thinking-budget` and `extended-output` are deprecated and ignored.
 
 ## 🏷️ Label Filtering Options
 
@@ -262,7 +154,7 @@ We recommend using both approaches for optimal efficiency and user experience.
 ## ⚠️ Limitations
 
 - ClaudeCoderAction is designed to suggest changes, but it's important to review all suggestions before merging.
-- The action is limited by the capabilities of Claude 3.7 Sonnet and may not understand very complex or domain-specific code patterns.
+- The action is limited by the capabilities of the selected model and may not understand very complex or domain-specific code patterns.
 - There's a limit to the amount of repository content that can be analyzed due to API constraints.
 
 ## 👥 Contributing

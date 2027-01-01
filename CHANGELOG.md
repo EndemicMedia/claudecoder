@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Claude API, OpenCode Zen, OpenCode Go and Synthetic providers
+- Model fallback: the next model in `models` is tried when one fails
+- `effort` and `aws-session-token` inputs
+
+### Changed
+- Default models refreshed; Claude calls use the Anthropic SDKs with streaming
+- AWS Bedrock now needs Claude 4.7 or later
+- Runs on Node 24
+- `enable-thinking`, `thinking-budget` and `extended-output` are deprecated and ignored
+
+### Fixed
+- The "changes applied" comment was posted even when nothing changed
+- Part of the OpenRouter API key was written to the log
+- API failures were swallowed and reported as success
+- Bedrock credentials without `models` selected an OpenRouter model
+- File indentation was stripped before sending it to the model
+- Repository files named `utils.js`, `bedrock-client.js`, `github-client.js` and `pr-processor.js` were hidden from the model
+
 ## [2.1.0] - 2025-08-09
 
 ### Added

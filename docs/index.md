@@ -1,7 +1,7 @@
 ---
 layout: default
 title: ClaudeCoderAction - AI-powered code changes for GitHub
-description: Automatically process pull requests using AWS Bedrock and Claude 3.7 to suggest and implement code changes
+description: Automatically process pull requests using your choice of AI provider to suggest and implement code changes
 ---
 
 <div class="hero-section">
@@ -9,7 +9,7 @@ description: Automatically process pull requests using AWS Bedrock and Claude 3.
     <img src="assets/images/logo-placeholder.svg" alt="ClaudeCoder Logo" class="logo" width="150" height="150">
   </div>
   <h1>Turn PR feedback into code instantly</h1>
-  <p>ClaudeCoder is a GitHub Action that automatically processes pull requests using AWS Bedrock and Claude 3.7 Sonnet to generate and implement intelligent code changes.</p>
+  <p>ClaudeCoder is a GitHub Action that automatically processes pull requests using your choice of AI provider to generate and implement intelligent code changes.</p>
   <a href="https://github.com/marketplace/actions/claudecoderaction" class="btn primary">Get Started with ClaudeCoderAction</a>
   <a href="#quickstart" class="btn secondary">Quick Start</a>
 </div>
@@ -18,7 +18,7 @@ description: Automatically process pull requests using AWS Bedrock and Claude 3.
   <div class="feature-card">
     <div class="feature-icon">🤖</div>
     <h3>AI-Powered Code Changes</h3>
-    <p>Harness Claude 3.7 Sonnet's intelligence to analyze PR descriptions and automatically implement suggested changes.</p>
+    <p>Harness an LLM to analyze PR descriptions and automatically implement suggested changes.</p>
   </div>
   <div class="feature-card">
     <div class="feature-icon">🔄</div>

@@ -1,5 +1,5 @@
 name: ClaudeCoderAction
-description: 'Process pull requests using AWS Bedrock and Claude 3.7 Sonnet to suggest code changes'
+description: 'Suggest and apply code changes on pull requests with Claude, OpenRouter, OpenCode or Synthetic models'
 branding:
   icon: "cpu"
   color: orange
@@ -8,54 +8,70 @@ inputs:
     description: 'GitHub token'
     required: true
   ai-provider:
-    description: 'AI provider to use (aws or openrouter). Auto-detected if not specified.'
+    description: 'anthropic, aws, openrouter, opencode, opencode-go, synthetic or auto (detected from each model name)'
     required: false
     default: 'auto'
+  models:
+    description: 'Comma-separated models in priority order; the next is tried if one fails. Default depends on which credential is set.'
+    required: false
+    default: ''
+  anthropic-api-key:
+    description: 'Claude API key'
+    required: false
+  openrouter-api-key:
+    description: 'OpenRouter API key'
+    required: false
+  opencode-api-key:
+    description: 'OpenCode API key (Zen credits or Go subscription)'
+    required: false
+  synthetic-api-key:
+    description: 'Synthetic API key'
+    required: false
   aws-access-key-id:
-    description: 'AWS Access Key ID (required for AWS provider)'
+    description: 'AWS Access Key ID (Bedrock)'
     required: false
   aws-secret-access-key:
-    description: 'AWS Secret Access Key (required for AWS provider)'
+    description: 'AWS Secret Access Key (Bedrock)'
+    required: false
+  aws-session-token:
+    description: 'AWS session token, for temporary credentials'
     required: false
   aws-region:
     description: 'AWS Region'
     required: false
     default: 'us-east-1'
-  openrouter-api-key:
-    description: 'OpenRouter API Key (required for OpenRouter provider)'
-    required: false
-  models:
-    description: 'Comma-separated list of models to try in priority order. Use only OpenRouter free models OR only AWS Bedrock models - never mix providers.'
-    required: false
-    default: 'moonshotai/kimi-k2:free'
   required-label:
-    description: 'Label required on PR for processing (default: claudecoder)'
+    description: 'Label required on PR for processing'
     required: false
     default: 'claudecoder'
   max-tokens:
-    description: 'Maximum number of tokens for Claude to generate (up to 128K)'
+    description: 'Maximum output tokens per request'
     required: false
     default: '64000'
   max-requests:
-    description: 'Maximum number of requests to make to AWS Bedrock'
+    description: 'Maximum requests per model when output is truncated'
     required: false
     default: '10'
-  enable-thinking:
-    description: 'Enable Claude''s extended thinking capability (true/false)'
+  effort:
+    description: 'Reasoning effort, e.g. low, medium, high. Accepted values vary by model. Empty uses the model default.'
     required: false
-    default: 'true'
-  thinking-budget:
-    description: 'Token budget for Claude''s thinking process (minimum: 1024)'
-    required: false
-    default: '1024'
-  extended-output:
-    description: 'Enable 128K extended output capability (true/false)'
-    required: false
-    default: 'true'
+    default: ''
   request-timeout:
     description: 'API request timeout in milliseconds'
     required: false
     default: '3600000'
+  enable-thinking:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+  thinking-budget:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+  extended-output:
+    description: 'Deprecated and ignored. Use effort instead.'
+    required: false
+    deprecationMessage: 'Deprecated and ignored. Use effort instead.'
 runs:
-  using: "node20"
+  using: "node24"
   main: "dist/index.js"

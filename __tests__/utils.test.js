@@ -1,3 +1,5 @@
+jest.mock('@actions/core', () => ({ info: jest.fn(), warning: jest.fn(), error: jest.fn() }));
+
 const { getRepositoryContent } = require('../utils');
 const fs = require('fs').promises;
 const path = require('path');
@@ -21,8 +23,7 @@ jest.mock('ignore', () => {
   const mockIgnoreInstance = {
     add: jest.fn().mockReturnThis(),
     ignores: jest.fn(path => {
-      const ignoredPaths = ['.git', 'node_modules', '.github', 'package-lock.json', 
-                           'bedrock-client.js', 'github-client.js', 'pr-processor.js', 'utils.js'];
+      const ignoredPaths = ['.git', 'node_modules', '.github', 'package-lock.json'];
       return ignoredPaths.some(ignorePath => path.includes(ignorePath));
     })
   };

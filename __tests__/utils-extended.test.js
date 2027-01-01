@@ -1,3 +1,5 @@
+jest.mock('@actions/core', () => ({ info: jest.fn(), warning: jest.fn(), error: jest.fn() }));
+
 const { getRepositoryContent } = require('../utils');
 const fs = require('fs').promises;
 const path = require('path');

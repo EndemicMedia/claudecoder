@@ -17,32 +17,48 @@ description: Technical documentation and setup guide for the ClaudeCoder GitHub 
 
 ## Overview
 
-ClaudeCoder is a GitHub Action that automatically processes pull requests using AWS Bedrock and Claude 3.7 Sonnet to suggest code changes. It analyzes your repository content and pull request descriptions to provide intelligent code suggestions, enhancing your development workflow.
+{% raw %}
+ClaudeCoder is a GitHub Action that reads your repository and a pull request description or comment, then commits the suggested code changes to the PR branch. It works with the Claude API, AWS Bedrock, OpenRouter, OpenCode (Zen and Go) and Synthetic.
 
-### ✨ Key Features
+<p align="center">
+  <a href="https://github.com/EndemicMedia/claudecoder" class="btn primary">Get Started</a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/sponsors/EndemicMedia" class="btn secondary">❤️ Sponsor</a>
+</p>
 
-- 🤖 **AI-Powered Code Changes** - Harness Claude 3.7 Sonnet's intelligence to analyze PR descriptions and automatically implement suggested changes
+## ✨ Features
+
+- 🤖 **Multi-Provider** - Claude API, AWS Bedrock, OpenRouter, OpenCode Zen, OpenCode Go and Synthetic
+- 📊 **Model fallback** - List models in priority order; the next is tried if one fails
 - 🔄 **Seamless GitHub Integration** - Works directly within your existing GitHub workflow with zero disruption to your development process
-- 🛠️ **Highly Configurable** - Customize token limits, thinking capabilities, response handling, and more to fit your team's specific needs
+- 🛠️ **Configurable** - Models, token limits, reasoning effort, timeouts and the trigger label
 - 🔍 **Context-Aware** - Analyzes your entire repository to ensure changes align with your existing codebase
-- 🚀 **Accelerated Development** - Save time on routine code changes and let your team focus on strategic work
-- 🔒 **Security-Focused** - Your code stays within your own GitHub and AWS environments
+- 💰 **Cost Flexibility** - Free OpenRouter models, flat-rate subscriptions or pay-per-token
+- **Accelerated Development** - Save time on routine code changes and let your team focus on strategic work
+- 🔒 **Know where code goes** - Your repository contents are sent to the provider you choose
 
-### 📋 Prerequisites
+## 📋 Providers
 
-Before you can use ClaudeCoderAction, you need to have:
+| Provider | Credential input | Model format | Default model |
+|---|---|---|---|
+| OpenRouter | `openrouter-api-key` | `vendor/model` | `z-ai/glm-5.3:free`, then `openrouter/free` |
+| Claude API | `anthropic-api-key` | `claude-*` | `claude-opus-5-6` |
+| OpenCode Go (subscription) | `opencode-api-key` | `opencode-go/<id>` | `opencode-go/glm-5.3` |
+| OpenCode Zen (pay per token) | `opencode-api-key` | `opencode/<id>` | `opencode/glm-5.3` |
+| Synthetic | `synthetic-api-key` | `syn:*`, `hf:*` or `synthetic/<id>` | `syn:large:text` |
+| AWS Bedrock | `aws-access-key-id`, `aws-secret-access-key` | `global.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
 
-1. An AWS account with access to AWS Bedrock
-2. AWS credentials (Access Key ID and Secret Access Key) with permissions to invoke AWS Bedrock
-3. A GitHub repository where you want to use this action
+The provider is detected from each model name. With no `models` input, the default follows the credential you set (in the order of the table, if several are set).
 
-## 🛠️ Setup Guide
+Notes:
+- **OpenCode free models do not work here.** OpenCode only serves them to its own client. Use a Go subscription or Zen credits.
+- OpenCode and Synthetic models must support the Chat Completions API.
+- AWS Bedrock needs Claude 4.7 or later, with model access enabled in your account.
+- Free models can log or train on what you send. Check the provider's terms before using them on private code.
 
-1. **Add the following secrets to your GitHub repository:**
-   - `AWS_ACCESS_KEY_ID`: Your AWS Access Key ID
-   - `AWS_SECRET_ACCESS_KEY`: Your AWS Secret Access Key
+## 🛠️ Setup
 
-2. **Create a workflow file** (e.g., `.github/workflows/claudecoder.yml`) in your repository with the following content:
+Add your provider's API key as a repository secret, then create `.github/workflows/claudecoder.yml`:
 
 ```yaml
 name: ClaudeCoder
@@ -57,56 +73,30 @@ on:
 
 jobs:
   process-pr:
-    # Only run this job if the PR has the 'claudecoder' label
-    # This is a recommended filter at the workflow level for efficiency
-    if: contains(github.event.pull_request.labels.*.name, 'claudecoder')
-    permissions: write-all
+    if: contains(github.event.pull_request.labels.*.name || github.event.issue.labels.*.name, 'claudecoder')
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    - name: ClaudeCoderAction
-      uses: EndemicMedia/claudecoder@v2.0.0
+    - uses: actions/checkout@v7
       with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        ref: ${{ github.event.pull_request.head.sha || format('refs/pull/{0}/head', github.event.issue.number) }}
+    - uses: EndemicMedia/claudecoder@v2  # use a release that includes the providers you need
+      with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
-        # The following is optional - defaults to 'claudecoder'
-        required-label: claudecoder
+        openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
-## ⚙️ Configuration Options
+> ⚠️ Anyone who can comment on a labeled PR can make the action commit to its branch. On public repositories, also restrict the job by `author_association`.
 
-You can configure ClaudeCoderAction using the following inputs in your workflow file:
-
-### Basic Configuration
-
-- `aws-region`: The AWS region to use (default: `us-east-1`)
-- `max-requests`: Maximum number of requests to make to AWS Bedrock (default: `10`)
-- `required-label`: Label required on PR for processing (default: `claudecoder`)
-
-### Advanced Claude 3.7 Sonnet Configuration
-
-- `max-tokens`: Maximum number of tokens for Claude to generate (default: `64000`, up to 128K)
-- `enable-thinking`: Enable Claude's extended thinking capability (default: `true`)
-- `thinking-budget`: Token budget for Claude's thinking process (default: `1024`, minimum required by the API)
-- `extended-output`: Enable 128K extended output capability (default: `true`)
-- `request-timeout`: API request timeout in milliseconds (default: `3600000` - 60 minutes)
-
-### Example with Custom Configuration
+To use other providers, swap the key and optionally set `models`:
 
 ```yaml
-- uses: EndemicMedia/claudecoder@v2.0.0
-  with:
-    aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-    aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-    aws-region: eu-west-1
-    max-requests: 5
-    max-tokens: 32000
-    enable-thinking: true
-    thinking-budget: 2000
-    extended-output: true
-    request-timeout: 1800000
-    required-label: 'ai-review' # Custom label
+        opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
+        synthetic-api-key: ${{ secrets.SYNTHETIC_API_KEY }}
+        models: "opencode-go/kimi-k3,synthetic/syn:large:text"
 ```
 
 ## ▶️ Usage
@@ -115,14 +105,29 @@ ClaudeCoderAction will automatically run on pull requests that have the "claudec
 
 1. Verify that the PR has the required label (default: "claudecoder")
 2. Analyze the repository content and the pull request description
-3. Generate code suggestions using Claude 3.7 Sonnet
+3. Generate code suggestions using the selected model
 4. Apply the suggested changes to the pull request branch
 5. Add a comment to the pull request with a summary of the changes
 
-To use ClaudeCoderAction on a pull request:
+To use ClaudeCoder on a pull request:
 1. Create or edit a pull request
 2. Add the "claudecoder" label to the PR
 3. Wait for ClaudeCoder to process the PR and suggest changes
+
+## ⚙️ Configuration
+
+| Input | Default | Description |
+|---|---|---|
+| `models` | per provider | Comma-separated, in priority order |
+| `ai-provider` | `auto` | Force `anthropic`, `aws`, `openrouter`, `opencode`, `opencode-go` or `synthetic` |
+| `effort` | model default | Reasoning effort; accepted values vary by model |
+| `max-tokens` | `64000` | Maximum output tokens per request |
+| `max-requests` | `10` | Maximum requests per model when output is truncated |
+| `request-timeout` | `3600000` | Milliseconds |
+| `required-label` | `claudecoder` | PR label that enables processing |
+| `aws-region`, `aws-session-token` | `us-east-1`, none | Bedrock settings |
+
+`enable-thinking`, `thinking-budget` and `extended-output` are deprecated and ignored.
 
 ## 🏷️ Label Filtering Options
 
@@ -141,40 +146,14 @@ We recommend using both approaches for optimal efficiency and user experience.
 ## ⚠️ Limitations
 
 - ClaudeCoderAction is designed to suggest changes, but it's important to review all suggestions before merging.
-- The action is limited by the capabilities of Claude 3.7 Sonnet and may not understand very complex or domain-specific code patterns.
+- The action is limited by the capabilities of the selected model and may not understand very complex or domain-specific code patterns.
 - There's a limit to the amount of repository content that can be analyzed due to API constraints.
 
 ## 👥 Contributing
 
 Contributions to ClaudeCoderAction are welcome! Please see [CONTRIBUTING.md](https://github.com/EndemicMedia/claudecoder/blob/main/CONTRIBUTING.md) for guidelines on commit messages, pull requests, and our development workflow.
 
-### Testing
-
-ClaudeCoderAction repository includes a comprehensive test suite built with Jest. Tests cover:
-
-- Unit tests for all components
-- Integration tests with mocked external dependencies
-- GitHub Actions workflow tests
-
-To run the tests locally:
-
-```bash
-# Install dependencies
-npm ci
-
-# Run tests
-npm test
-
-# Run tests with coverage
-npm run test:coverage
-```
-
-Windows users can use the provided batch file:
-```
-run-tests.bat
-```
-
-All pull requests are automatically tested using GitHub Actions.
+This project follows [Conventional Commits](https://www.conventionalcommits.org/) and uses semantic-release for automated versioning.
 
 ## 📄 License
 
@@ -184,14 +163,26 @@ This project is licensed under the MIT License - see the [LICENSE](https://githu
 
 If you find ClaudeCoderAction valuable, please consider supporting the project:
 
-<div class="sponsor-section">
-  <a href="https://github.com/sponsors/EndemicMedia">
-    <img src="https://img.shields.io/badge/Sponsor-Support%20Our%20Work-ff69b4?style=for-the-badge&logo=githubsponsors" alt="Sponsor via GitHub Sponsors" width="250" />
-  </a>
-</div>
+<p align="center">
+  <a href="https://github.com/sponsors/EndemicMedia"><img src="https://img.shields.io/badge/Sponsor-Support%20Our%20Work-ff69b4?style=for-the-badge&logo=githubsponsors" alt="Sponsor via GitHub Sponsors" width="250" /></a>
+</p>
 
 Your support helps us maintain and improve ClaudeCoderAction. Every contribution makes a difference!
 
 ## 💬 Community
 
-If you encounter any problems or have any questions about ClaudeCoderAction, please open an issue in the [GitHub repository](https://github.com/EndemicMedia/claudecoder/issues). We're here to help!
+If you encounter any problems or have any questions about ClaudeCoderAction, please open an issue in this repository. We're here to help!
+
+## 🔗 Related Projects
+
+Check out these other awesome AI-powered developer tools:
+
+- [GitHub Copilot](https://github.com/features/copilot) - AI pair programming
+- [AWS Bedrock](https://aws.amazon.com/bedrock/) - Foundation models for AI applications
+
+---
+
+<p align="center">
+  <sub>Built with ❤️ by <a href="https://github.com/EndemicMedia">EndemicMedia</a></sub>
+</p>
+{% endraw %}
