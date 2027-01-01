@@ -1,11 +1,11 @@
 name: release
+# Started by hand, so that merging never ships a release by itself
 "on":
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 jobs:
   release:
     name: release
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -13,18 +13,21 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - run: npm ci
+      - run: docker pull -q node:24-slim
       - run: npm test
       - run: npm run build
       - run: npx semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: >-
-          git push
-          https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git
-          HEAD:refs/heads/v1.x
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move the major version tag
+        run: |
+          latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          major=${latest%%.*}
+          git tag -f "$major" "$latest"
+          git push -f origin "refs/tags/$major"

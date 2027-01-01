@@ -4,7 +4,7 @@ const CONFIG_PATH = '.github/claudecoder.json';
 
 // Security settings are left to the workflow file on purpose
 const KEYS = ['models', 'strategy', 'mode', 'context', 'exclude', 'max-cost-usd', 'repair-attempts',
-  'tests-first', 'learn', 'review-model', 'effort'];
+  'tests-first', 'learn', 'review-model', 'effort', 'routing'];
 
 function pick(source, where) {
   const result = {};
@@ -47,4 +47,16 @@ async function readConfig({ octokit, owner, repo, ref, changedFiles }) {
   return { ...top, ...matched, ...(exclude && { exclude }) };
 }
 
-module.exports = { readConfig };
+/** Extra paths never sent to the model, from .claudecoderignore on the base branch. */
+async function readIgnore({ octokit, owner, repo, ref }) {
+  try {
+    const { data } = await octokit.rest.repos.getContent({ owner, repo, path: '.claudecoderignore', ref });
+    return Buffer.from(data.content, 'base64').toString('utf8')
+      .split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  } catch (error) {
+    if (error.status === 404) return [];
+    throw error;
+  }
+}
+
+module.exports = { readConfig, readIgnore };

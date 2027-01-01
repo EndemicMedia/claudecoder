@@ -1,4 +1,4 @@
-const COMMANDS = ['review', 'fix-ci', 'plan', 'approve'];
+const COMMANDS = ['review', 'fix-ci', 'plan', 'approve', 'stages'];
 const PLAN = '<!-- claudecoder-plan';
 const LOG_TAIL = 8000;
 
@@ -12,7 +12,7 @@ function parseCommand(body, triggerPhrase) {
 }
 
 const INSTRUCTIONS = {
-  review: 'Review the pull request. Change nothing and write no file blocks. Reply with concrete problems ordered by severity, each with file and line and a failure scenario. Say so if you find none.',
+  stages: 'Split the request into at most 5 steps that can each be committed and tested on their own, in order. Change nothing now. Reply with only JSON: {"steps":[{"title":"","instructions":""}]}.',
   plan: 'Do not change anything yet and write no file blocks. Reply with a short numbered plan: the files to change, what changes in each, and open questions.'
 };
 
@@ -35,6 +35,26 @@ async function failedLogs({ octokit, owner, repo, sha, ownRunId }) {
     }
   }
   return logs;
+}
+
+const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+
+/**
+ * What was asked and done on this pull request before. Only requests from people
+ * with a role in the repository are included, as others could plant text.
+ */
+async function history({ octokit, owner, repo, pull_number, issue_number, current, triggerPhrase }) {
+  const comments = await octokit.paginate(octokit.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+  const asked = comments
+    .filter(c => !(current && c.id === current) && TRUSTED.includes(c.author_association) &&
+      triggerPhrase && c.body?.trimStart().toLowerCase().startsWith(triggerPhrase.toLowerCase()))
+    .slice(-5)
+    .map(c => `- asked: ${visible(c.body).split('\n')[0].slice(0, 300)}`);
+  const commits = pull_number
+    ? await octokit.paginate(octokit.rest.pulls.listCommits, { owner, repo, pull_number, per_page: 100 })
+    : [];
+  const done = commits.slice(-10).map(c => `- commit: ${c.commit.message.split('\n')[0].slice(0, 120)}`);
+  return [...asked, ...done].join('\n');
 }
 
 const planMarker = sha => `${PLAN} ${sha} -->`;
@@ -67,4 +87,4 @@ async function approvedPlan({ octokit, owner, repo, issue_number, sha, isOwn }) 
   return visible(plan.body.slice(planMarker(sha).length));
 }
 
-module.exports = { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan, ownCommentFilter, visible };
+module.exports = { parseCommand, INSTRUCTIONS, failedLogs, planMarker, approvedPlan, ownCommentFilter, visible, history };

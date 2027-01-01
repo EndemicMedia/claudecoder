@@ -82,6 +82,19 @@ describe('applyChange', () => {
     expect(execFileSync('docker', ['ps', '-q']).toString().trim()).toBe('');
   }, 120000);
 
+  it('formats changed files before testing, and returns what the formatter wrote', async () => {
+    await create({ 'a.txt': 'x\n' }, 'grep -q UPPER a.txt', { formatCommand: 'tr a-z A-Z < a.txt > t && mv t a.txt' });
+    const result = await sandbox.verify([{ path: 'a.txt', content: 'upper\n' }]);
+    expect(result).toMatchObject({ ok: true, changes: [{ path: 'a.txt', content: 'UPPER\n' }] });
+  }, 120000);
+
+  it('builds later steps on accepted changes', async () => {
+    await create({ 'a.txt': 'x\n' }, 'grep -q one a.txt && grep -q two b.txt');
+    await sandbox.accept([{ path: 'a.txt', content: 'one\n' }]);
+    await expect(sandbox.verify([{ path: 'b.txt', content: 'two\n' }])).resolves.toMatchObject({ ok: true });
+    await expect(sandbox.scan('cat a.txt')).resolves.toMatchObject({ output: 'one\n' });
+  }, 120000);
+
   it('stops a test that runs too long', async () => {
     await create({ 'a.js': '' }, 'true');
     sandbox.testCommand = 'sleep 300';

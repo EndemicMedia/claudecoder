@@ -67,14 +67,23 @@ async function applyChange(root, { path: file, content }) {
   }
 }
 
+// Reads a formatted file without following a link the formatter may have made
+async function readBack(dir, change) {
+  if (change.content === null) return change;
+  const file = path.join(dir, change.path);
+  const real = await fs.realpath(file).catch(() => null);
+  if (real !== path.join(await fs.realpath(dir), change.path)) throw new Error(`${change.path} became a link during formatting`);
+  return { path: change.path, content: await fs.readFile(file, 'utf8') };
+}
+
 /**
  * Runs the user's test command against candidate changes in a container with no
  * secrets. Dependencies are installed once from the untouched PR head, with
  * network access; candidate code only ever runs without network.
  */
 class Sandbox {
-  constructor({ testCommand, setupCommand, image, timeout, fetchArchive, files = [], fetchFile }) {
-    Object.assign(this, { testCommand, setupCommand, image, timeout, fetchArchive, files, fetchFile });
+  constructor({ testCommand, formatCommand, setupCommand, image, timeout, fetchArchive, files = [], fetchFile }) {
+    Object.assign(this, { testCommand, formatCommand, setupCommand, image, timeout, fetchArchive, files, fetchFile });
   }
 
   async prepare() {
@@ -91,12 +100,12 @@ class Sandbox {
     await this.addMissingFiles();
 
     const pulled = await run('docker', ['pull', '-q', this.image], this.timeout);
-    if (!pulled.ok) throw new Error(`Could not pull ${this.image}. test-command needs Docker: ${pulled.output}`);
+    if (!pulled.ok) throw new Error(`Could not pull ${this.image}. The test, format and security commands need Docker: ${pulled.output}`);
     if (this.setupCommand) {
       const setup = await this.container(this.base, this.home, this.setupCommand, true);
       if (!setup.ok) throw new Error(`setup-command failed:\n${setup.output}`);
     }
-    this.baseline = await this.verify([]);
+    if (this.testCommand) this.baseline = await this.verify([]);
   }
 
   // Archives leave out files marked export-ignore, which are often the tests
@@ -115,19 +124,45 @@ class Sandbox {
     return runInContainer({ dir, home, command, network, image: this.image, timeout: this.timeout });
   }
 
-  async verify(changes) {
+  // Runs work in a throwaway copy of the repository and the setup caches
+  async inCopy(work) {
     const root = await fs.mkdtemp(path.join(this.root, 'candidate-'));
     const dir = path.join(root, 'work');
     const home = path.join(root, 'home');
     try {
-      // Caches installed by the setup command live in its home directory
       await fs.cp(this.base, dir, { recursive: true, verbatimSymlinks: true });
       await fs.cp(this.home, home, { recursive: true, verbatimSymlinks: true });
-      for (const change of changes) await applyChange(dir, change);
-      return await this.container(dir, home, this.testCommand, false);
+      return await work(dir, home);
     } finally {
       await remove(root);
     }
+  }
+
+  /** Formats the changed files, then tests. Returns the formatted changes. */
+  verify(changes) {
+    return this.inCopy(async (dir, home) => {
+      for (const change of changes) await applyChange(dir, change);
+      let formatted = changes;
+      if (this.formatCommand && changes.length) {
+        const result = await this.container(dir, home, this.formatCommand, false);
+        if (!result.ok) return { ...result, output: `format-command failed:\n${result.output}` };
+        formatted = await Promise.all(changes.map(change => readBack(dir, change)));
+      }
+      const result = this.testCommand
+        ? await this.container(dir, home, this.testCommand, false)
+        : { ok: true, timedOut: false, output: '' };
+      return { ...result, changes: formatted };
+    });
+  }
+
+  /** The output of a command run on the unchanged code, without network. */
+  scan(command) {
+    return this.inCopy((dir, home) => this.container(dir, home, command, false));
+  }
+
+  /** Keeps committed changes, so that the next step is tested on top of them. */
+  async accept(changes) {
+    for (const change of changes) await applyChange(this.base, change);
   }
 
   async cleanup() {

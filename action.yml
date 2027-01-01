@@ -117,7 +117,7 @@ inputs:
     required: false
     default: ''
   context:
-    description: 'full sends the repository; focused sends relevant files and lets the model ask for more'
+    description: 'full sends the repository; focused sends relevant files and lets the model ask for more; agent also lets it search'
     required: false
     default: 'full'
   mode:
@@ -148,6 +148,46 @@ inputs:
     description: 'GitHub login whose own Claude subscription Claude Code uses. claude-code models run only for this user.'
     required: false
     default: ''
+  format-command:
+    description: 'Formats changed files in the sandbox before testing; its edits to those files are committed'
+    required: false
+    default: ''
+  security-command:
+    description: 'Scanner run in the sandbox by /claudecoder review security'
+    required: false
+    default: ''
+  auto-fix-ci:
+    description: 'On workflow_run events, fix failed CI of labelled pull requests without being asked'
+    required: false
+    default: 'false'
+  max-auto-fix:
+    description: 'Automatic CI fixes allowed per pull request'
+    required: false
+    default: '2'
+  memory:
+    description: 'Tell the model what was asked and committed earlier on the pull request'
+    required: false
+    default: 'true'
+  routing:
+    description: 'order tries models as listed; difficulty starts with the last one for hard requests'
+    required: false
+    default: 'order'
+  max-agent-steps:
+    description: 'Rounds of reading and searching in context: agent'
+    required: false
+    default: '8'
+  max-cost-usd-per-pr:
+    description: 'Spending limit for one pull request or issue, across runs'
+    required: false
+    default: ''
+  max-cost-usd-monthly:
+    description: 'Spending limit per calendar month, across runs'
+    required: false
+    default: ''
+  track-spend:
+    description: 'Record spending in refs/claudecoder/spend even without a limit'
+    required: false
+    default: 'false'
   enable-thinking:
     description: 'Deprecated and ignored. Use effort instead.'
     required: false

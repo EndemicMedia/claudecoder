@@ -2,20 +2,23 @@ const core = require('@actions/core');
 const ignore = require('ignore');
 const { isSecretPath, containsSecret } = require('./secrets');
 
-const MAX_FILE_BYTES = 200 * 1024;
+const MAX_FILE_BYTES = 512 * 1024;
 const MAX_FILES = 600; // each file is one API request
 const DEFAULT_EXCLUDES = ['node_modules', 'dist', 'build', 'vendor', 'coverage', '.github',
   '*.lock', 'package-lock.json', 'pnpm-lock.yaml', '*.min.*', '*.map', '.DS_Store'];
 
 const dirname = p => p.slice(0, p.lastIndexOf('/') + 1);
 
+// Guidance and formatter settings are sent even when only some files are
+const CONVENTIONS = /(^|\/)(AGENTS\.md|CLAUDE\.md|\.editorconfig|\.prettierrc[^/]*|prettier\.config\.[cm]?js|\.eslintrc[^/]*|eslint\.config\.[cm]?js|\.stylelintrc[^/]*|ruff\.toml|\.rubocop\.yml)$/;
+
 // Changed and mentioned files, their neighbours, and top-level manifests and docs
 function focusFilter(priority, text) {
   const dirs = new Set(priority.map(dirname).filter(Boolean));
   return path => {
     const name = path.slice(path.lastIndexOf('/') + 1);
-    return priority.includes(path) || dirs.has(dirname(path)) || text.includes(path) || (name.includes('.') && name.length > 4 && text.includes(name)) ||
-      (!path.includes('/') && /(^readme|^agents\.md$|^claude\.md$|package\.json$|\.toml$|^go\.mod$|^makefile$|^requirements\.txt$)/i.test(path));
+    return CONVENTIONS.test(path) || priority.includes(path) || dirs.has(dirname(path)) || text.includes(path) || (name.includes('.') && name.length > 4 && text.includes(name)) ||
+      (!path.includes('/') && /(^readme|package\.json$|\.toml$|^go\.mod$|^makefile$|^requirements\.txt$)/i.test(path));
   };
 }
 
@@ -59,8 +62,7 @@ async function readRepository({ octokit, owner, repo, sha, priority = [], exclud
   const repository = { treeSha: commit.tree.sha, entries, eligible, files: new Map() };
 
   const focused = focus === undefined ? () => true : focusFilter(priority, focus);
-  const guidelines = /(^|\/)(AGENTS|CLAUDE)\.md$/;
-  const rank = e => (priority.includes(e.path) ? 0 : guidelines.test(e.path) ? 1 : 2);
+  const rank = e => (priority.includes(e.path) ? 0 : CONVENTIONS.test(e.path) ? 1 : 2);
   const paths = [...entries.values()]
     .filter(e => eligible(e) && focused(e.path))
     .sort((a, b) => rank(a) - rank(b) || a.size - b.size)
@@ -70,6 +72,33 @@ async function readRepository({ octokit, owner, repo, sha, priority = [], exclud
   const used = await loadFiles({ octokit, owner, repo, repository, paths, files: repository.files, maxChars, knownSecrets });
   core.info(`Read ${repository.files.size} of ${entries.size} files (${used} characters)`);
   return repository;
+}
+
+/** Lines containing a literal string, across every file the model may read. */
+function searchFiles(files, text, limit = 40) {
+  const found = [];
+  for (const [path, content] of files) {
+    const rows = content.split('\n');
+    for (let i = 0; i < rows.length && found.length < limit; i++) {
+      if (rows[i].includes(text)) found.push(`${path}:${i + 1}: ${rows[i].trim().slice(0, 160)}`);
+    }
+  }
+  return found.join('\n') || '(no matches)';
+}
+
+/** Brings the in-memory repository up to date with a commit just made. */
+function applyToRepository(repository, changes, treeSha) {
+  for (const { path, content } of changes) {
+    if (content === null) {
+      repository.entries.delete(path);
+      repository.files.delete(path);
+    } else {
+      const mode = repository.entries.get(path)?.mode || '100644';
+      repository.entries.set(path, { path, mode, type: 'blob', size: Buffer.byteLength(content) });
+      repository.files.set(path, content);
+    }
+  }
+  repository.treeSha = treeSha;
 }
 
 /** Applies all changes as one commit. Fails if the branch moved since headSha. */
@@ -86,14 +115,14 @@ async function commitChanges({ octokit, owner, repo, branch, headSha, repository
   const { data: commit } = await octokit.rest.git.createCommit({ owner, repo, message, tree: tree.sha, parents: [headSha] });
   if (createBranch) {
     await octokit.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: commit.sha });
-    return commit.sha;
+    return { sha: commit.sha, treeSha: tree.sha };
   }
   try {
     await octokit.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: commit.sha, force: false });
   } catch (error) {
     throw new Error(`Could not update ${branch}; it may have changed during the run. ${error.message}`);
   }
-  return commit.sha;
+  return { sha: commit.sha, treeSha: tree.sha };
 }
 
-module.exports = { readRepository, loadFiles, commitChanges };
+module.exports = { readRepository, loadFiles, commitChanges, searchFiles, applyToRepository };

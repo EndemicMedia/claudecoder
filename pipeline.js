@@ -1,11 +1,13 @@
 const core = require('@actions/core');
 const { AIProviderFactory } = require('./ai-provider');
-const { parseChanges, requestedFiles } = require('./changes');
-const { loadFiles } = require('./repository');
+const { parseChanges, requestedFiles, requestedSearches, hasChanges } = require('./changes');
+const { loadFiles, searchFiles } = require('./repository');
+const { containsSecret } = require('./secrets');
 const { buildPrompt } = require('./prompt');
 const { redact } = require('./secrets');
 
 const MAX_FILE_ROUNDS = 2;
+const MAX_AGENT_ROUNDS = 8;
 
 // Changes in the same block format the model replies with
 const describe = (changes, id) => changes
@@ -43,19 +45,37 @@ class Candidate {
     this.client.meter = this.meter = meter;
   }
 
-  // One answer from the model, after giving it any files it asks for
+  // Every file the model may read, loaded once for searching
+  async searchable() {
+    const { run } = this;
+    run.everything ||= (async () => {
+      const all = new Map(run.repository.files);
+      const paths = [...run.repository.entries.keys()];
+      await loadFiles({ ...run.github, repository: run.repository, paths, files: all, maxChars: run.maxChars * 4, knownSecrets: run.knownSecrets });
+      return all;
+    })();
+    return run.everything;
+  }
+
+  // One answer from the model, after giving it the files and searches it asks for
   async converse(suffix = '') {
     const { run, model } = this;
     await this.connect();
     let response = await this.ask(suffix);
-    for (let round = 0; run.focused && round < MAX_FILE_ROUNDS; round++) {
+    const rounds = run.agent ? run.agentSteps || MAX_AGENT_ROUNDS : MAX_FILE_ROUNDS;
+    const searched = new Map();
+    for (let round = 0; run.focused && round < rounds && !hasChanges(response, run.id); round++) {
       const wanted = requestedFiles(response, run.id).filter(p => !this.files.has(p));
-      if (!wanted.length) break;
-      core.info(`${model.name} asked for ${wanted.length} more files`);
+      const queries = run.agent ? requestedSearches(response, run.id).filter(q => !searched.has(q)).slice(0, 5) : [];
+      if (!wanted.length && !queries.length) break;
+      core.info(`${model.name} asked for ${wanted.length} files and ${queries.length} searches`);
       await loadFiles({ ...run.github, repository: run.repository, paths: wanted, files: this.files, maxChars: run.maxChars, knownSecrets: run.knownSecrets });
-      response = await this.ask(suffix);
+      for (const query of queries) searched.set(query, searchFiles(await this.searchable(), query));
+      const results = [...searched].map(([q, found]) => `Search for ${JSON.stringify(q)}:\n${found}`).join('\n\n');
+      response = await this.ask(results ? `${suffix}\n\n<search_results>\n${results}\n</search_results>` : suffix);
     }
-    if (run.focused && requestedFiles(response, run.id).length && !response.includes(`<<<FILE ${run.id} `)) {
+    const stillAsking = requestedFiles(response, run.id).length || requestedSearches(response, run.id).length;
+    if (run.focused && stillAsking && !hasChanges(response, run.id)) {
       throw new Error('it kept asking for files instead of answering');
     }
     return response;
@@ -78,6 +98,7 @@ class Candidate {
     const view = { entries: run.repository.entries, files: this.files };
     const parsed = parseChanges(response, run.id, view, run.knownSecrets);
     this.explanation = parsed.explanation;
+    this.subject = parsed.subject || this.subject;
     this.changes = withLocked(parsed.changes, locked);
     this.status = parsed.changes.length ? 'generated' : 'no changes';
   }
@@ -85,8 +106,19 @@ class Candidate {
   async verify() {
     const result = await this.run.sandbox.verify(this.changes);
     this.testOutput = redact(result.output, this.run.knownSecrets);
-    this.passed = result.ok;
-    this.status = result.ok ? 'tests passed' : result.timedOut ? 'tests timed out' : 'tests failed';
+    // A formatter's output is committed, so it gets the same secret check
+    if (result.ok && result.changes) {
+      if (result.changes.some(c => c.content && containsSecret(c.content, this.run.knownSecrets))) {
+        throw new Error('the formatted files look like they contain a secret');
+      }
+      this.changes = result.changes;
+    }
+    if (this.run.testCommand === '') {
+      this.status = result.ok ? 'formatted' : 'formatting failed';
+    } else {
+      this.passed = result.ok;
+      this.status = result.ok ? 'tests passed' : result.timedOut ? 'tests timed out' : 'tests failed';
+    }
     return result.ok;
   }
 
@@ -154,7 +186,7 @@ async function verifyWithRepairs(candidate, run) {
 
 // Asks for a test that fails today, which the change then has to satisfy
 async function writeFailingTest(candidate, run) {
-  if (!run.sandbox.baseline.ok) return 'skipped: the tests already fail';
+  if (!run.sandbox.baseline?.ok) return 'skipped: the tests already fail';
   try {
     await candidate.generate('\n\nFor now, only write automated tests that fail today and will pass once the request is done. Do not change the code under test. If it cannot be tested, change nothing.');
     if (!candidate.changes.length) return 'no test was written';
@@ -170,4 +202,23 @@ async function writeFailingTest(candidate, run) {
   }
 }
 
-module.exports = { Candidate, cascade, race, verifyWithRepairs, writeFailingTest, describe };
+/**
+ * Has the first model rate the request, and starts with the last (strongest)
+ * model when it is hard. Cheaper than failing with a weak model first.
+ */
+async function routeByDifficulty(models, run, agents) {
+  if (models.length < 2) return { models, note: '' };
+  const rater = new Candidate(models[0], run, 'rating');
+  agents.push(rater);
+  try {
+    const reply = await rater.consult('Rate how hard the request is to implement correctly, from 1 (trivial edit) to 5 (subtle, many files). Reply with only the number.');
+    const rating = Number(reply.match(/[1-5]/)?.[0]);
+    if (!(rating >= 4)) return { models, note: `Difficulty ${rating || 'unknown'}: started with ${models[0].name}.` };
+    return { models: [models.at(-1), ...models.slice(0, -1)], note: `Difficulty ${rating}: started with ${models.at(-1).name}.` };
+  } catch (error) {
+    rater.fail(error);
+    return { models, note: '' };
+  }
+}
+
+module.exports = { Candidate, cascade, race, verifyWithRepairs, writeFailingTest, routeByDifficulty, describe };
