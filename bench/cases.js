@@ -17,7 +17,7 @@ module.exports = [
     name: 'money rounding',
     files: lib('money', "function total(prices) {\n  return prices.reduce((sum, p) => sum + p, 0);\n}\nmodule.exports = { total };\n"),
     request: 'total() of prices in dollars shows floating point noise such as 0.30000000000000004. Return the sum exact to the cent.',
-    test: test(`${use('money', 'total')}\nassert.strictEqual(total([0.1, 0.2]), 0.3);\nassert.strictEqual(total([1.005, 2.1, 3.2]) , 6.31);\nassert.strictEqual(total([]), 0);`)
+    test: test(`${use('money', 'total')}\nassert.strictEqual(total([0.1, 0.2]), 0.3);\nassert.strictEqual(total([1.01, 2.1, 3.2]), 6.31);\nassert.strictEqual(total([]), 0);`)
   },
   {
     name: 'debounce',

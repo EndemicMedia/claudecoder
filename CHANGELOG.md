@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Commit subjects written by the model, inline review comments and `review security`
+- `stages`, issue to pull request, automatic CI fixing
+- `format-command`, `security-command`, patch edits, agent context, memory
+- Difficulty routing, spending limits per pull request and month, `.claudecoderignore`
 - `test-command`: changes are committed only if they pass, in a container without network or secrets
 - Repair after failed tests, then escalation to the next model; `strategy: race`
 - Cost table per model, `max-cost-usd` and `prices`
