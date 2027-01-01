@@ -56,6 +56,8 @@ function priceBook(overrideLines = []) {
   const catalogs = {};
   return async ({ provider, name }) => {
     if (overrides.has(name)) return overrides.get(name);
+    // Covered by the user's subscription
+    if (provider === 'claude-code') return { input: 0, output: 0 };
     if (provider === 'anthropic' || provider === 'aws') {
       const id = name.replace(/^([a-z-]+\.)?anthropic\./, '').replace(/(-\d{8})?(-v\d+(:\d+)?)?$/, '');
       return CLAUDE[id] ? { input: CLAUDE[id][0], output: CLAUDE[id][1] } : null;

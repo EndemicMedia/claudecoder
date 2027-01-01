@@ -4,7 +4,7 @@ const { instructions, needInstructions } = require('./changes');
  * Returns the prompt as a stable repository part, which providers can cache, and
  * the request part.
  */
-function buildPrompt({ pullRequest, changedFiles, comment, repository, files, id, focused }) {
+function buildPrompt({ pullRequest, changedFiles, comment, repository, files, id, focused, requestText }) {
   const shown = [...files].map(([path, content]) => `=== ${path} ===\n${content}`).join('\n\n');
   const prefix = `You suggest code changes for a pull request.
 
@@ -31,6 +31,9 @@ ${shown}
       : '';
     request = `Do what this comment on the pull request asks:${location}\n${comment.body}`;
   }
+
+  // Set by commands such as fix-ci and approve
+  if (requestText) request = requestText;
 
   const rest = `
 <files_not_shown>

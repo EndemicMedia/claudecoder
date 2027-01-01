@@ -120,6 +120,34 @@ inputs:
     description: 'full sends the repository; focused sends relevant files and lets the model ask for more'
     required: false
     default: 'full'
+  mode:
+    description: 'standard, or ultra: plan, work in parallel, cross-review, then verify'
+    required: false
+    default: 'standard'
+  review-model:
+    description: 'Model that reviews in ultra mode. Default: one from another vendor than the lead.'
+    required: false
+    default: ''
+  tests-first:
+    description: 'Have a model write a failing test before the change (needs test-command)'
+    required: false
+    default: 'false'
+  learn:
+    description: 'With test-command, try the model that has passed most often first'
+    required: false
+    default: 'false'
+  command:
+    description: 'On pull request events: change, or review to only comment'
+    required: false
+    default: 'change'
+  task:
+    description: 'What to do on schedule or workflow_dispatch events; opens a pull request'
+    required: false
+    default: ''
+  claude-code-user:
+    description: 'GitHub login whose own Claude subscription Claude Code uses. claude-code models run only for this user.'
+    required: false
+    default: ''
   enable-thinking:
     description: 'Deprecated and ignored. Use effort instead.'
     required: false
@@ -133,6 +161,8 @@ inputs:
     required: false
     deprecationMessage: 'Deprecated and ignored. Use effort instead.'
 outputs:
+  pull-request:
+    description: 'Number of the pull request opened for a task'
   cost-usd:
     description: 'Estimated cost of the run in USD'
   commit-sha:

@@ -73,7 +73,7 @@ async function readRepository({ octokit, owner, repo, sha, priority = [], exclud
 }
 
 /** Applies all changes as one commit. Fails if the branch moved since headSha. */
-async function commitChanges({ octokit, owner, repo, branch, headSha, repository, changes, message }) {
+async function commitChanges({ octokit, owner, repo, branch, headSha, repository, changes, message, createBranch = false }) {
   const { data: tree } = await octokit.rest.git.createTree({
     owner,
     repo,
@@ -84,6 +84,10 @@ async function commitChanges({ octokit, owner, repo, branch, headSha, repository
     })
   });
   const { data: commit } = await octokit.rest.git.createCommit({ owner, repo, message, tree: tree.sha, parents: [headSha] });
+  if (createBranch) {
+    await octokit.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: commit.sha });
+    return commit.sha;
+  }
   try {
     await octokit.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: commit.sha, force: false });
   } catch (error) {

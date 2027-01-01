@@ -44,6 +44,7 @@ function mayTrainOnData({ name }) {
 }
 
 function detectProvider(name) {
+  if (/^claude-code\//.test(name)) return 'claude-code';
   if (/^opencode-go\//.test(name)) return 'opencode-go';
   if (/^opencode\//.test(name)) return 'opencode';
   if (/^(synthetic\/|hf:|syn:|infinite:)/.test(name)) return 'synthetic';
@@ -57,7 +58,7 @@ function detectProvider(name) {
 function parseModel(name, forced) {
   const provider = forced === 'auto' ? detectProvider(name) : forced;
   const prefix = `${provider}/`;
-  const id = ['opencode', 'opencode-go', 'synthetic'].includes(provider) && name.startsWith(prefix)
+  const id = ['opencode', 'opencode-go', 'synthetic', 'claude-code'].includes(provider) && name.startsWith(prefix)
     ? name.slice(prefix.length)
     : name;
   return { name: id, provider, displayName: `${id} (${provider})` };

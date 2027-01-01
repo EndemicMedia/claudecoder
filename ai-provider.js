@@ -1,6 +1,7 @@
 const core = require('@actions/core');
 const { AnthropicClient } = require('./anthropic-client');
 const { OpenAICompatibleClient } = require('./openai-compatible-client');
+const { ClaudeCodeClient } = require('./claude-code-client');
 
 const API_KEYS = {
   anthropic: ['anthropicApiKey', 'anthropic-api-key'],
@@ -14,6 +15,15 @@ class AIProviderFactory {
   static createProvider(provider, credentials, options = {}) {
     const name = provider === 'bedrock' ? 'aws' : provider;
     core.info(`Using provider ${name} with model ${options.model}`);
+
+    if (name === 'claude-code') {
+      // A subscription is for its owner's own use, so nobody else can spend it
+      const { claudeCodeUser, sender } = options;
+      if (!claudeCodeUser || claudeCodeUser.toLowerCase() !== sender?.toLowerCase()) {
+        throw new Error('claude-code runs only for events triggered by the user named in claude-code-user');
+      }
+      return new ClaudeCodeClient(options);
+    }
 
     if (name === 'aws') {
       if (!credentials.awsAccessKeyId !== !credentials.awsSecretAccessKey) {
