@@ -11,18 +11,21 @@ const markers = id => ({
   commit: new RegExp(`^<<<COMMIT ${id}>>>(.*)$`)
 });
 
-const instructions = id => `To create or replace a file, write the whole new file between these two marker lines:
-<<<FILE ${id} path/to/file>>>
+// A model may copy the example literally; such a path names no file
+const isPlaceholder = path => /^(path\/to\/|FILE_PATH$|<.*>$)/.test(path);
+
+const instructions = id => `Replace FILE_PATH below with the real path of the file. To create or replace a file, write the whole new file between these two marker lines:
+<<<FILE ${id} FILE_PATH>>>
 (complete file content)
 <<<END_FILE ${id}>>>
 To change part of a large file, quote the exact lines to replace (they must occur only once) and their replacement:
-<<<EDIT ${id} path/to/file>>>
+<<<EDIT ${id} FILE_PATH>>>
 (existing lines, copied exactly)
 <<<WITH ${id}>>>
 (new lines)
 <<<END_EDIT ${id}>>>
 To delete a file, write this line (rename = delete plus create):
-<<<DELETE ${id} path/to/file>>>
+<<<DELETE ${id} FILE_PATH>>>
 If you change anything, also write one line with a commit subject of at most 72 characters:
 <<<COMMIT ${id}>>> Fix the thing that was broken`;
 
@@ -128,6 +131,7 @@ function parseChanges(response, id, repository, knownSecrets) {
 
   const result = [];
   for (const [path, raw] of changes) {
+    if (isPlaceholder(path) && !repository.entries.has(path)) continue;
     const exists = repository.entries.has(path);
     const original = repository.files.get(path);
     let problem = pathProblem(path);
@@ -166,7 +170,7 @@ const requestedSearches = (response, id) => requests('GREP', response, id);
 const hasChanges = (response, id) => new RegExp(`^<<<(FILE|EDIT|DELETE) ${id} `, 'm').test(response);
 
 const needInstructions = (id, canSearch) => `If you need to read files that are listed but not shown, reply with only these lines, one per file, and nothing else:
-<<<NEED ${id} path/to/file>>>${canSearch ? `
+<<<NEED ${id} FILE_PATH>>>${canSearch ? `
 To find where something is used, search all files for a literal string in the same way:
 <<<GREP ${id} text to find>>>` : ''}`;
 

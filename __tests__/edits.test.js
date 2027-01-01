@@ -59,6 +59,11 @@ describe('review and subjects', () => {
     expect(subject).not.toMatch(/skip ci|@/);
   });
 
+  it('drops a file named after the example in the instructions', () => {
+    const block = path => `<<<FILE x ${path}>>>\nplaceholder\n<<<END_FILE x>>>`;
+    expect(parse(`${block('path/to/file')}\n${block('FILE_PATH')}\n${block('real.js')}`, {}).map(c => c.path)).toEqual(['real.js']);
+  });
+
   it('protects the ignore file', () => {
     expect(() => parse('<<<DELETE x .claudecoderignore>>>', { '.claudecoderignore': 'a' })).toThrow('protected');
   });
