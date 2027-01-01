@@ -28,6 +28,7 @@ describe('ModelSelector', () => {
 
   it.each([
     [{ openrouterApiKey: 'k' }, 'openrouter'],
+    [{ openrouterApiKey: 'k', anthropicApiKey: 'k' }, 'anthropic'],
     [{ anthropicApiKey: 'k' }, 'anthropic'],
     [{ opencodeApiKey: 'k' }, 'opencode-go'],
     [{ syntheticApiKey: 'k' }, 'synthetic'],
@@ -39,7 +40,11 @@ describe('ModelSelector', () => {
 
 describe('OpenAI-compatible providers', () => {
   const credentials = { opencodeApiKey: 'oc', syntheticApiKey: 'sy', openrouterApiKey: 'or' };
-  const reply = (content, finish_reason = 'stop') => ({ data: { choices: [{ finish_reason, message: { content } }] } });
+  const sse = (...events) => ({ data: (async function* () {
+    for (const e of events) yield Buffer.from(`data: ${JSON.stringify(e)}\n\n`);
+  })() });
+  const reply = (content, finish_reason = 'stop') =>
+    sse({ choices: [{ delta: { content } }] }, { choices: [{ delta: {}, finish_reason }] });
 
   beforeEach(() => axios.mockReset());
 
@@ -66,6 +71,14 @@ describe('OpenAI-compatible providers', () => {
     expect(axios).toHaveBeenCalledTimes(1);
   });
 
+  it('treats a stream that ends early as a failure', async () => {
+    axios.mockImplementation(async () => sse({ choices: [{ delta: { content: 'half' } }] }));
+    jest.spyOn(global, 'setTimeout').mockImplementation(callback => callback());
+    const client = AIProviderFactory.createProvider('synthetic', credentials, { model: 'm' });
+    await expect(client.getCompleteResponse('p', 1)).rejects.toThrow('ended early');
+    jest.restoreAllMocks();
+  });
+
   it('requires the matching key', () => {
     expect(() => AIProviderFactory.createProvider('opencode-go', {}, {})).toThrow('opencode-api-key');
   });
@@ -79,27 +92,25 @@ describe('continuation', () => {
     replies.forEach(r => c.invoke.mockResolvedValueOnce(r));
     return c;
   };
-
-  it('accepts a complete answer without the end marker', async () => {
-    const c = client({ text: 'No changes are necessary.', truncated: false });
-    await expect(c.getCompleteResponse('p', 5)).resolves.toBe('No changes are necessary.');
-    expect(c.invoke).toHaveBeenCalledTimes(1);
-  });
+  const block = name => `<<<FILE id ${name}>>>\n${name}\n<<<END_FILE id>>>\n`;
 
   it('regenerates the file that was cut off', async () => {
-    const first = 'git add a.js\n<<<EOF\na\nEOF>>>\ngit add b.js\n<<<EOF\nhal';
     const c = client(
-      { text: first, truncated: true },
-      { text: 'git add b.js\n<<<EOF\nb\nEOF>>>\nEND_OF_SUGGESTIONS', truncated: false }
+      { text: `${block('a.js')}<<<FILE id b.js>>>\nhal`, truncated: true },
+      { text: `${block('b.js')}END_OF_SUGGESTIONS`, truncated: false }
     );
-    const result = await c.getCompleteResponse('p', 5);
-    expect(result).not.toContain('hal');
-    expect(result.match(/git add/g)).toHaveLength(2);
+    const result = await c.getCompleteResponse('p', 5, 'id');
+    expect(result).toBe(`${block('a.js')}${block('b.js')}END_OF_SUGGESTIONS`);
   });
 
   it('fails when one file cannot fit', async () => {
-    const c = client({ text: 'git add a.js\n<<<EOF\nhal', truncated: true });
-    await expect(c.getCompleteResponse('p', 5)).rejects.toThrow('max-tokens');
+    const c = client({ text: '<<<FILE id a.js>>>\nhal', truncated: true });
+    await expect(c.getCompleteResponse('p', 5, 'id')).rejects.toThrow('max-tokens');
+  });
+
+  it('fails instead of returning partial work at the request limit', async () => {
+    const c = client({ text: block('a.js'), truncated: true });
+    await expect(c.getCompleteResponse('p', 1, 'id')).rejects.toThrow('incomplete');
   });
 });
 

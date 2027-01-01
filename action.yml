@@ -59,7 +59,31 @@ inputs:
   request-timeout:
     description: 'API request timeout in milliseconds'
     required: false
-    default: '3600000'
+    default: '900000'
+  trigger-phrase:
+    description: 'Comments must contain this to be acted on. Empty means every comment.'
+    required: false
+    default: '/claudecoder'
+  allowed-bots:
+    description: 'Comma-separated bot logins that may trigger the action'
+    required: false
+    default: ''
+  exclude:
+    description: 'Extra paths or globs that are never sent to the model'
+    required: false
+    default: ''
+  max-context-chars:
+    description: 'Maximum characters of repository content to send'
+    required: false
+    default: '1500000'
+  allow-data-collection:
+    description: 'Allow free or contributor models, which may train on your code, on private repositories'
+    required: false
+    default: 'false'
+  dry-run:
+    description: 'Report suggested changes without committing them'
+    required: false
+    default: 'false'
   enable-thinking:
     description: 'Deprecated and ignored. Use effort instead.'
     required: false
@@ -72,6 +96,11 @@ inputs:
     description: 'Deprecated and ignored. Use effort instead.'
     required: false
     deprecationMessage: 'Deprecated and ignored. Use effort instead.'
+outputs:
+  commit-sha:
+    description: 'SHA of the commit with the changes, if any'
+  model:
+    description: 'Model that produced the result'
 runs:
   using: "node24"
   main: "dist/index.js"

@@ -20,9 +20,12 @@ class AnthropicClient extends BaseClient {
       ? new AnthropicBedrock({
           ...common,
           awsRegion: credentials.awsRegion || 'us-east-1',
-          awsAccessKey: credentials.awsAccessKeyId,
-          awsSecretKey: credentials.awsSecretAccessKey,
-          awsSessionToken: credentials.awsSessionToken || undefined
+          // Without explicit keys the default AWS chain applies (e.g. OIDC)
+          ...(credentials.awsAccessKeyId && {
+            awsAccessKey: credentials.awsAccessKeyId,
+            awsSecretKey: credentials.awsSecretAccessKey,
+            awsSessionToken: credentials.awsSessionToken || undefined
+          })
         })
       : new Anthropic({ ...common, apiKey: credentials.anthropicApiKey });
   }
@@ -54,7 +57,8 @@ class AnthropicClient extends BaseClient {
 
     return {
       text: message.content.filter(block => block.type === 'text').map(block => block.text).join(''),
-      truncated: message.stop_reason === 'max_tokens'
+      truncated: message.stop_reason === 'max_tokens',
+      usage: { input: message.usage?.input_tokens, output: message.usage?.output_tokens }
     };
   }
 }

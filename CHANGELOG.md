@@ -15,10 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Default models refreshed; Claude calls use the Anthropic SDKs with streaming
 - AWS Bedrock now needs Claude 4.7 or later
-- Runs on Node 24
+- Runs on Node 24; no checkout step is needed
+- A new response format replaces the git command format
+- The default model follows paid or subscription keys before OpenRouter
+- One status comment per PR; new `dry-run`, `exclude` and `max-context-chars` inputs
 - `enable-thinking`, `thinking-budget` and `extended-output` are deprecated and ignored
 
+### Security
+- Only users with write access can trigger the action; forks and the default branch are refused
+- Comments need the `/claudecoder` trigger phrase
+- Secret files, secret values and symlinks are not sent; workflow and secret files cannot be changed
+- Free and contributor models need `allow-data-collection` on private repositories
+
 ### Fixed
+- Files could receive another file's content, or commands inside file content were run
+- Comment runs read the default branch instead of the PR head
+- Changes are now one commit, and partial responses are never committed
+- Requests include the PR title, description, diff and review comment location
 - The "changes applied" comment was posted even when nothing changed
 - Part of the OpenRouter API key was written to the log
 - API failures were swallowed and reported as success

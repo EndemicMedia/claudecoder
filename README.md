@@ -49,12 +49,12 @@ ClaudeCoder is a GitHub Action that reads your repository and a pull request des
 
 | Provider | Credential input | Model format | Default model |
 |---|---|---|---|
-| OpenRouter | `openrouter-api-key` | `vendor/model` | `z-ai/glm-5.3:free`, then `openrouter/free` |
 | Claude API | `anthropic-api-key` | `claude-*` | `claude-opus-5-6` |
 | OpenCode Go (subscription) | `opencode-api-key` | `opencode-go/<id>` | `opencode-go/glm-5.3` |
 | OpenCode Zen (pay per token) | `opencode-api-key` | `opencode/<id>` | `opencode/glm-5.3` |
 | Synthetic | `synthetic-api-key` | `syn:*`, `hf:*` or `synthetic/<id>` | `syn:large:text` |
-| AWS Bedrock | `aws-access-key-id`, `aws-secret-access-key` | `global.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
+| OpenRouter | `openrouter-api-key` | `vendor/model` | `z-ai/glm-5.3:free`, then `openrouter/free` |
+| AWS Bedrock | AWS keys, or credentials from an earlier OIDC step | `global.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
 
 The provider is detected from each model name. With no `models` input, the default follows the credential you set (in the order of the table, if several are set).
 
@@ -62,11 +62,12 @@ Notes:
 - **OpenCode free models do not work here.** OpenCode only serves them to its own client. Use a Go subscription or Zen credits.
 - OpenCode and Synthetic models must support the Chat Completions API.
 - AWS Bedrock needs Claude 4.7 or later, with model access enabled in your account.
-- Free models can log or train on what you send. Check the provider's terms before using them on private code.
+- Free and contributor models may train on what you send. On private repositories they are skipped, and OpenRouter is asked to use only providers that do not collect data, unless you set `allow-data-collection: true`.
+- With AWS OIDC and no key inputs, set `ai-provider: aws`.
 
 ## 🛠️ Setup
 
-Add your provider's API key as a repository secret, then create `.github/workflows/claudecoder.yml`:
+Add your provider's API key as a repository secret, then create `.github/workflows/claudecoder.yml`. No checkout step is needed.
 
 ```yaml
 name: ClaudeCoder
@@ -79,6 +80,9 @@ on:
   issue_comment:
     types: [created, edited]
 
+concurrency:
+  group: claudecoder-${{ github.event.pull_request.number || github.event.issue.number }}
+
 jobs:
   process-pr:
     if: contains(github.event.pull_request.labels.*.name || github.event.issue.labels.*.name, 'claudecoder')
@@ -87,17 +91,13 @@ jobs:
       pull-requests: write
       issues: write
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v7
-      with:
-        ref: ${{ github.event.pull_request.head.sha || format('refs/pull/{0}/head', github.event.issue.number) }}
-    - uses: EndemicMedia/claudecoder@v2  # use a release that includes the providers you need
+    - uses: EndemicMedia/claudecoder@v2  # use a release that includes the inputs below
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
-        openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+        anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
-
-> ⚠️ Anyone who can comment on a labeled PR can make the action commit to its branch. On public repositories, also restrict the job by `author_association`.
 
 To use other providers, swap the key and optionally set `models`:
 
@@ -107,20 +107,22 @@ To use other providers, swap the key and optionally set `models`:
         models: "opencode-go/kimi-k3,synthetic/syn:large:text"
 ```
 
+## 🔒 Security
+
+- Only people with **write access** can trigger the action. Bots are ignored unless listed in `allowed-bots`.
+- Pull requests from **forks** and from the default branch are refused.
+- Comments must contain `/claudecoder`.
+- The model sees tracked files at the PR head. Symlinks, binaries, secret-looking files and large files are not sent.
+- It cannot change `.github/`, secret files or files it was not shown. All changes land in one commit, or none do.
+- Secret scanning is pattern based and will not catch everything. Review every commit before merging.
+
 ## ▶️ Usage
 
-ClaudeCoderAction will automatically run on pull requests that have the "claudecoder" label. It will:
+1. Add the `claudecoder` label to a pull request. Describe the change in its description.
+2. Comment `/claudecoder <what to change>` on the PR or on a line of its diff for follow-ups.
+3. The action commits the changes and keeps one status comment with the result, the model and token counts.
 
-1. Verify that the PR has the required label (default: "claudecoder")
-2. Analyze the repository content and the pull request description
-3. Generate code suggestions using the selected model
-4. Apply the suggested changes to the pull request branch
-5. Add a comment to the pull request with a summary of the changes
-
-To use ClaudeCoder on a pull request:
-1. Create or edit a pull request
-2. Add the "claudecoder" label to the PR
-3. Wait for ClaudeCoder to process the PR and suggest changes
+Commits made with `GITHUB_TOKEN` do not start other workflows. To run CI on them, pass a GitHub App or personal access token as `github-token`.
 
 ## ⚙️ Configuration
 
@@ -131,7 +133,13 @@ To use ClaudeCoder on a pull request:
 | `effort` | model default | Reasoning effort; accepted values vary by model |
 | `max-tokens` | `64000` | Maximum output tokens per request |
 | `max-requests` | `10` | Maximum requests per model when output is truncated |
-| `request-timeout` | `3600000` | Milliseconds |
+| `request-timeout` | `900000` | Milliseconds |
+| `trigger-phrase` | `/claudecoder` | Required in comments; empty accepts every comment |
+| `allowed-bots` | none | Bot logins that may trigger the action |
+| `exclude` | none | Extra paths or globs never sent to the model |
+| `max-context-chars` | `1500000` | Cap on repository content sent |
+| `allow-data-collection` | `false` | Allow models that may train on private code |
+| `dry-run` | `false` | Comment the suggestions without committing |
 | `required-label` | `claudecoder` | PR label that enables processing |
 | `aws-region`, `aws-session-token` | `us-east-1`, none | Bedrock settings |
 

@@ -28,13 +28,19 @@ class ModelSelector {
   }
 }
 
+// Keys for paid or subscription services win over OpenRouter's free models
 function defaultProvider(c) {
-  if (c.openrouterApiKey) return 'openrouter';
   if (c.anthropicApiKey) return 'anthropic';
   if (c.opencodeApiKey) return 'opencode-go';
   if (c.syntheticApiKey) return 'synthetic';
+  if (c.openrouterApiKey) return 'openrouter';
   if (c.awsAccessKeyId) return 'aws';
   return 'openrouter';
+}
+
+// Free and contributor tiers commonly log or train on what they are sent
+function mayTrainOnData({ name }) {
+  return /(:free|-free|\/free)$|contributor/.test(name);
 }
 
 function detectProvider(name) {
@@ -57,4 +63,4 @@ function parseModel(name, forced) {
   return { name: id, provider, displayName: `${id} (${provider})` };
 }
 
-module.exports = { ModelSelector, DEFAULT_MODELS };
+module.exports = { ModelSelector, DEFAULT_MODELS, mayTrainOnData };

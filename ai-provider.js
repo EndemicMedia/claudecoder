@@ -16,8 +16,8 @@ class AIProviderFactory {
     core.info(`Using provider ${name} with model ${options.model}`);
 
     if (name === 'aws') {
-      if (!credentials.awsAccessKeyId || !credentials.awsSecretAccessKey) {
-        throw new Error('AWS Bedrock requires aws-access-key-id and aws-secret-access-key');
+      if (!credentials.awsAccessKeyId !== !credentials.awsSecretAccessKey) {
+        throw new Error('Set both aws-access-key-id and aws-secret-access-key, or neither');
       }
       return new AnthropicClient(name, credentials, options);
     }
