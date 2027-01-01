@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- All dependencies updated to their current major versions, except where they need a newer Node than the workflows use
+
 ## [3.0.0] - 2027-01-01
 
 ### Added
