@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-    - uses: EndemicMedia/claudecoder@v2  # use a release that includes the inputs below
+    - uses: EndemicMedia/claudecoder@v3.0.0  # the first release with these features
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
         anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
