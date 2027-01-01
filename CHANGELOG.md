@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
 ### Added
 - Commit subjects written by the model, inline review comments and `review security`
 - `stages`, issue to pull request, automatic CI fixing

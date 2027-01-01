@@ -16,13 +16,13 @@ Sizes are relative: S (one focused change), M (several modules), L (new subsyste
 | Cost | Per-model cost table, `max-cost-usd`, focused context, prompt caching |
 | Workflows | `review`, `fix-ci`, `plan`/`approve`, ultra mode, scheduled tasks, repository config file, model record |
 
-## Version 3: built, not yet released
+## Version 3: released
 
 Phases 1 to 4 are implemented: commit subjects, inline review comments, `.claudecoderignore`, formatting, spending limits, issue to pull request, automatic CI fixing, memory, security review, benchmark, difficulty routing, per-task model records, patch edits, search in agent context and staged changes. Staged changes are commits on one pull request rather than separate pull requests.
 
 Benchmark finding: racing two models helped; ultra mode did not pay for itself on small tasks.
 
-## Left before release
+## Still to do
 
 | Item | Done when |
 |---|---|
