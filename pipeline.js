@@ -145,7 +145,10 @@ async function verifyWithRepairs(candidate, run) {
     if (attempt >= run.repairAttempts) return false;
     core.info(`${candidate.model.name} failed the tests; asking it to repair the change`);
     await candidate.repair();
-    if (!candidate.changes.length) return false;
+    if (!candidate.changes.length) {
+      candidate.status = 'tests failed; no corrected change was offered';
+      return false;
+    }
   }
 }
 

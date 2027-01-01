@@ -111,6 +111,14 @@ describe('cascade and race', () => {
     expect(list[0].status).toBe('tests failed');
   });
 
+  it('keeps saying the tests failed when a repair offers nothing', async () => {
+    replies = { cheap: [change('bad'), 'I cannot do that.'] };
+    const r = run();
+    const list = candidates(r, 'cheap');
+    await cascade(list, r);
+    expect(list[0].status).toContain('tests failed');
+  });
+
   it('returns nothing when no change passes', async () => {
     replies = { cheap: [change('bad'), change('bad')] };
     const r = run();

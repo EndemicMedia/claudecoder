@@ -71,7 +71,7 @@ async function ultra(models, run, agents) {
   } else {
     await author.connect();
     author.changes = [...merged.values()];
-    author.explanation = done.map(w => w.explanation).filter(Boolean).join('\n\n');
+    author.explanation = `Built from these tasks:\n${tasks.map((t, i) => `- ${t.title || `task ${i + 1}`}`).join('\n')}`;
     author.status = author.changes.length ? 'combined' : 'no changes';
   }
 

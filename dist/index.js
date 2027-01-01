@@ -134852,7 +134852,10 @@ Reply with the complete corrected set of changes against the original files.`);
         if (attempt >= run.repairAttempts) return false;
         core2.info(`${candidate.model.name} failed the tests; asking it to repair the change`);
         await candidate.repair();
-        if (!candidate.changes.length) return false;
+        if (!candidate.changes.length) {
+          candidate.status = "tests failed; no corrected change was offered";
+          return false;
+        }
       }
     }
     async function writeFailingTest2(candidate, run) {
@@ -134947,7 +134950,8 @@ ${proposals}` : "");
       } else {
         await author.connect();
         author.changes = [...merged.values()];
-        author.explanation = done.map((w) => w.explanation).filter(Boolean).join("\n\n");
+        author.explanation = `Built from these tasks:
+${tasks.map((t, i6) => `- ${t.title || `task ${i6 + 1}`}`).join("\n")}`;
         author.status = author.changes.length ? "combined" : "no changes";
       }
       let review = "";
