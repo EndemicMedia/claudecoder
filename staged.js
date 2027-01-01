@@ -67,6 +67,7 @@ async function staged(models, run, agents, commit) {
       const { sha, treeSha } = await commit(winner);
       await run.sandbox.accept(winner.changes);
       applyToRepository(run.repository, winner.changes, treeSha);
+      run.everything = undefined;
       results[i].state = sha ? `committed ${sha.slice(0, 7)}` : 'passed (dry run)';
     } catch (error) {
       core.warning(error.message);

@@ -55,7 +55,9 @@ async function readRepository({ octokit, owner, repo, sha, priority = [], exclud
   const { data: tree } = await octokit.rest.git.getTree({ owner, repo, tree_sha: commit.tree.sha, recursive: 'true' });
   if (tree.truncated) throw new Error('The repository is too large to list through the GitHub API.');
 
-  const excluded = ignore().add([...DEFAULT_EXCLUDES, ...exclude]);
+  // One matcher per source, so that '!path' in one cannot undo another
+  const matchers = [DEFAULT_EXCLUDES, ...exclude.map(e => [].concat(e))].map(list => ignore().add(list));
+  const excluded = { ignores: p => matchers.some(m => m.ignores(p)) };
   const entries = new Map(tree.tree.filter(e => e.type !== 'tree').map(e => [e.path, e]));
   const eligible = e => e.type === 'blob' && e.mode !== '120000' && e.size <= MAX_FILE_BYTES &&
     !excluded.ignores(e.path) && !isSecretPath(e.path);

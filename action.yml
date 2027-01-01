@@ -153,7 +153,7 @@ inputs:
     required: false
     default: ''
   security-command:
-    description: 'Scanner run in the sandbox by /claudecoder review security'
+    description: 'Scanner run in the sandbox by /claudecoder review security. Its output goes to the model, so have it redact secrets'
     required: false
     default: ''
   auto-fix-ci:

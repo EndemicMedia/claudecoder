@@ -13,7 +13,7 @@ function taskKind(command, changedFiles) {
 
 const loadStats = async github => {
   const record = await load(github, 'stats');
-  return { exists: record.exists, models: record.data };
+  return { exists: record.exists, sha: record.sha, models: record.data };
 };
 
 /**
@@ -39,7 +39,7 @@ async function saveStats({ stats, candidates, kind, ...github }) {
       entry[c.passed ? 'passed' : 'failed'] += 1;
     }
   }
-  await save(github, 'stats', { exists: stats.exists, data: stats.models });
+  await save(github, 'stats', { exists: stats.exists, sha: stats.sha, data: stats.models });
 }
 
 module.exports = { loadStats, orderByRecord, saveStats, taskKind };

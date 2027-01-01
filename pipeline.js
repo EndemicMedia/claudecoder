@@ -4,10 +4,12 @@ const { parseChanges, requestedFiles, requestedSearches, hasChanges } = require(
 const { loadFiles, searchFiles } = require('./repository');
 const { containsSecret } = require('./secrets');
 const { buildPrompt } = require('./prompt');
-const { redact } = require('./secrets');
+const { redactOutput } = require('./secrets');
 
 const MAX_FILE_ROUNDS = 2;
 const MAX_AGENT_ROUNDS = 8;
+// Each file not yet read is one API request, and a run has about 1000 an hour
+const MAX_SEARCH_FETCH = 300;
 
 // Changes in the same block format the model replies with
 const describe = (changes, id) => changes
@@ -50,10 +52,17 @@ class Candidate {
     const { run } = this;
     run.everything ||= (async () => {
       const all = new Map(run.repository.files);
-      const paths = [...run.repository.entries.keys()];
+      const paths = [...run.repository.entries.values()]
+        .filter(e => !all.has(e.path) && run.repository.eligible(e))
+        .slice(0, MAX_SEARCH_FETCH)
+        .map(e => e.path);
       await loadFiles({ ...run.github, repository: run.repository, paths, files: all, maxChars: run.maxChars * 4, knownSecrets: run.knownSecrets });
       return all;
-    })();
+    })().catch(error => {
+      // The next model may try again
+      run.everything = undefined;
+      throw error;
+    });
     return run.everything;
   }
 
@@ -105,7 +114,7 @@ class Candidate {
 
   async verify() {
     const result = await this.run.sandbox.verify(this.changes);
-    this.testOutput = redact(result.output, this.run.knownSecrets);
+    this.testOutput = redactOutput(result.output, this.run.knownSecrets);
     // A formatter's output is committed, so it gets the same secret check
     if (result.ok && result.changes) {
       if (result.changes.some(c => c.content && containsSecret(c.content, this.run.knownSecrets))) {
@@ -192,6 +201,7 @@ async function writeFailingTest(candidate, run) {
     if (!candidate.changes.length) return 'no test was written';
     const result = await run.sandbox.verify(candidate.changes);
     if (result.timedOut) return 'the proposed test timed out, so it was discarded';
+    if (result.stage === 'format') return 'the proposed test could not be formatted, so it was discarded';
     candidate.status = result.ok ? 'test did not fail, discarded' : 'wrote a failing test';
     if (result.ok) return 'the proposed test did not fail, so it was discarded';
     run.locked = candidate.changes;

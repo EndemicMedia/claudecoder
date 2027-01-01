@@ -71,6 +71,9 @@ async function applyChange(root, { path: file, content }) {
 async function readBack(dir, change) {
   if (change.content === null) return change;
   const file = path.join(dir, change.path);
+  // A pipe would block the read forever
+  const stat = await fs.lstat(file).catch(() => null);
+  if (!stat?.isFile() || stat.size > 2 * 1024 * 1024) throw new Error(`${change.path} is not a normal file after formatting`);
   const real = await fs.realpath(file).catch(() => null);
   if (real !== path.join(await fs.realpath(dir), change.path)) throw new Error(`${change.path} became a link during formatting`);
   return { path: change.path, content: await fs.readFile(file, 'utf8') };
@@ -138,21 +141,24 @@ class Sandbox {
     }
   }
 
-  /** Formats the changed files, then tests. Returns the formatted changes. */
-  verify(changes) {
-    return this.inCopy(async (dir, home) => {
-      for (const change of changes) await applyChange(dir, change);
-      let formatted = changes;
-      if (this.formatCommand && changes.length) {
-        const result = await this.container(dir, home, this.formatCommand, false);
-        if (!result.ok) return { ...result, output: `format-command failed:\n${result.output}` };
-        formatted = await Promise.all(changes.map(change => readBack(dir, change)));
-      }
-      const result = this.testCommand
-        ? await this.container(dir, home, this.testCommand, false)
-        : { ok: true, timedOut: false, output: '' };
-      return { ...result, changes: formatted };
+  /** Formats the changed files, then tests exactly what would be committed. */
+  async verify(changes) {
+    let formatted = changes;
+    if (this.formatCommand && changes.length) {
+      const result = await this.inCopy(async (dir, home) => {
+        for (const change of changes) await applyChange(dir, change);
+        const run = await this.container(dir, home, this.formatCommand, false);
+        if (run.ok) formatted = await Promise.all(changes.map(change => readBack(dir, change)));
+        return run;
+      });
+      if (!result.ok) return { ...result, stage: 'format', output: `format-command failed:\n${result.output}` };
+    }
+    // A fresh copy: other files the formatter touched are not committed
+    const result = !this.testCommand ? { ok: true, timedOut: false, output: '' } : await this.inCopy(async (dir, home) => {
+      for (const change of formatted) await applyChange(dir, change);
+      return this.container(dir, home, this.testCommand, false);
     });
+    return { ...result, changes: formatted };
   }
 
   /** The output of a command run on the unchanged code, without network. */

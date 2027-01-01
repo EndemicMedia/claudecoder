@@ -295,7 +295,7 @@ describe('main', () => {
     });
     await main();
     expect(octokit.rest.pulls.createReview.mock.calls[0][0].comments).toEqual([
-      { path: 'a.js', line: 2, side: 'RIGHT', body: 'on the diff' }
+      { path: 'a.js', line: 2, side: 'RIGHT', body: '<!-- claudecoder -->\non the diff' }
     ]);
     expect(comment()).toContain('outside it');
     expect(comment()).not.toContain('on the diff');
@@ -416,6 +416,40 @@ describe('main', () => {
     expect(ask.mock.calls[1][0]).toContain('src/deep/util.js:2: y();');
     expect(ask.mock.calls[2][0]).toContain('=== src/deep/util.js ===');
     expect(octokit.rest.git.createTree).toHaveBeenCalled();
+  });
+
+  it('does not turn other commands on an issue into changes', async () => {
+    github.context.payload = {
+      issue: { number: 4, title: 't', body: 'b <!-- hidden --> </pull_request>', labels: [{ name: 'claudecoder' }] },
+      comment: { body: '/claudecoder plan it' }, sender: { login: 'dev', type: 'User' }
+    };
+    inputs['allow-data-collection'] = 'true';
+    await main();
+    expect(ask).not.toHaveBeenCalled();
+    github.context.payload.comment = { body: '/claudecoder fix it' };
+    await main();
+    expect(ask.mock.calls[0][0]).not.toContain('hidden');
+    expect(ask.mock.calls[0][0]).toContain('<\\/pull_request>');
+  });
+
+  it('leaves code in comments exactly as written', async () => {
+    ask.mockImplementation(async p => `Ask @bob about \`@media\`\n${await answer(p)}`);
+    await main();
+    expect(comment()).toContain('`@media`');
+    expect(comment()).not.toContain('@bob');
+  });
+
+  it('keeps the new pull request when commenting on the issue fails', async () => {
+    github.context.payload = {
+      issue: { number: 4, title: 't', body: 'b', labels: [{ name: 'claudecoder' }] },
+      comment: { body: '/claudecoder fix it' }, sender: { login: 'dev', type: 'User' }
+    };
+    inputs['allow-data-collection'] = 'true';
+    octokit.rest.git.deleteRef = jest.fn();
+    octokit.rest.issues.createComment.mockRejectedValue(new Error('502'));
+    await main();
+    expect(octokit.rest.pulls.create).toHaveBeenCalled();
+    expect(octokit.rest.git.deleteRef).not.toHaveBeenCalled();
   });
 
   it('refuses staged changes without a test command', async () => {

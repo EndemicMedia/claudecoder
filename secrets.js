@@ -27,4 +27,8 @@ const redact = (text, knownSecrets = []) => {
   return out;
 };
 
-module.exports = { isSecretPath, containsSecret, redact };
+// Command output may print secrets in forms of its own, e.g. a scanner's finding
+const ASSIGNED = /((?:api[_-]?key|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["']?)[^\s"',;]{8,}/gi;
+const redactOutput = (text, knownSecrets) => redact(text, knownSecrets).replace(ASSIGNED, '$1***');
+
+module.exports = { isSecretPath, containsSecret, redact, redactOutput };

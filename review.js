@@ -1,4 +1,5 @@
 /** Inline review comments on the lines of a pull request. */
+const core = require('@actions/core');
 
 const instruction = (id, extra) => `Review the pull request. Change nothing and write no file blocks.
 For each concrete problem, write a comment on the line it is about, ordered by severity:
@@ -21,21 +22,26 @@ function parseReview(response, id) {
   return { comments, summary: summary.replace('END_OF_SUGGESTIONS', '').trim() };
 }
 
-// Line numbers of the new file that the diff shows
+// Line numbers of the new file that the diff shows, each with its hunk
 function diffLines(patch = '') {
-  const shown = new Set();
+  const shown = new Map();
   let line = 0;
+  let hunkNumber = 0;
   for (const text of patch.split('\n')) {
     const hunk = text.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
     if (hunk) {
       line = Number(hunk[1]);
+      hunkNumber += 1;
     } else if (line && !text.startsWith('-') && !text.startsWith('\\')) {
-      shown.add(line);
+      shown.set(line, hunkNumber);
       line += 1;
     }
   }
   return shown;
 }
+
+// Without the marker, a comment posted with a personal token could trigger a run
+const MARK = '<!-- claudecoder -->\n';
 
 /**
  * Posts comments whose lines are in the diff as a review. Returns the text of
@@ -51,33 +57,39 @@ async function postReview({ octokit, owner, repo, pull_number, commit_id, change
     const matches = names.filter(n => `/${n}`.endsWith(base));
     if (matches.length === 1) c.path = matches[0];
   }
+  // GitHub rejects a range that spans two hunks
   const fits = c => {
     const lines = shown.get(c.path);
-    return lines && lines.has(c.start) && lines.has(c.line);
+    return lines?.has(c.start) && lines.get(c.start) === lines.get(c.line);
   };
   const inline = comments.filter(fits).slice(0, 30);
-  let others = comments.filter(c => !inline.includes(c));
+  const asComment = c => ({
+    path: c.path,
+    line: c.line,
+    side: 'RIGHT',
+    ...(c.start !== c.line && { start_line: c.start, start_side: 'RIGHT' }),
+    body: `${MARK}${clean(c.body).slice(0, 10000)}`
+  });
+  const review = list => octokit.rest.pulls.createReview({
+    owner, repo, pull_number, commit_id, event: 'COMMENT', comments: list.map(asComment)
+  });
 
+  const placed = new Set();
   if (inline.length) {
     try {
-      await octokit.rest.pulls.createReview({
-        owner, repo, pull_number, commit_id,
-        event: 'COMMENT',
-        comments: inline.map(c => ({
-          path: c.path,
-          line: c.line,
-          side: 'RIGHT',
-          ...(c.start !== c.line && { start_line: c.start, start_side: 'RIGHT' }),
-          body: clean(c.body).slice(0, 10000)
-        }))
-      });
-    } catch {
-      others = comments;
+      await review(inline);
+      inline.forEach(c => placed.add(c));
+    } catch (error) {
+      core.warning(`Could not post the review: ${error.message}`);
+      // One rejected line must not lose the others
+      for (const c of error.status === 422 ? inline : []) {
+        await review([c]).then(() => placed.add(c), e => core.warning(`Could not comment on ${c.path}:${c.line}: ${e.message}`));
+      }
     }
   }
   return {
-    posted: comments.length - others.length,
-    rest: others.map(c => `**${c.path}:${c.line}**\n${c.body}`).join('\n\n')
+    posted: placed.size,
+    rest: comments.filter(c => !placed.has(c)).map(c => `**${c.path}:${c.line}**\n${c.body}`).join('\n\n')
   };
 }
 

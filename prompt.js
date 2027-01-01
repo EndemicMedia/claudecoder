@@ -1,4 +1,8 @@
 const { instructions, needInstructions } = require('./changes');
+const { visible } = require('./commands');
+
+// Text from other people cannot end the section it is quoted in
+const contain = text => text.replace(/<\/(?=(pull_request|request|logs|instructions|repository|diff|test_output|scanner_output|earlier_on_this_pull_request)\b)/gi, '<\\/');
 
 /**
  * Returns the prompt as a stable repository part, which providers can cache, and
@@ -41,8 +45,8 @@ Do not create, change or delete these:
 ${hidden.join('\n')}
 </files_not_shown>
 ${focused ? `\n<files_available_on_request>\n${readable.join('\n')}\n</files_available_on_request>\n` : ''}
-<pull_request title=${JSON.stringify(pullRequest.title || '')} base="${pullRequest.base.ref}">
-${pullRequest.body || '(no description)'}
+<pull_request title=${JSON.stringify(contain(pullRequest.title || ''))} base="${pullRequest.base.ref}">
+${contain(visible(pullRequest.body || '')) || '(no description)'}
 </pull_request>
 
 <diff>

@@ -78,12 +78,16 @@ function scan(response, id) {
 }
 
 // A subject is shown in history and notifications, so it is kept plain
-const cleanSubject = text => (text || '')
-  .replace(/[\u0000-\u001f]/g, ' ')
-  .replace(/@(?=\w)/g, '')
-  .replace(/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/gi, '')
-  .trim()
-  .slice(0, 72);
+const cleanSubject = text => {
+  let subject = (text || '').replace(/[\u0000-\u001f]/g, ' ').replace(/@+(?=\w)/g, '');
+  // Removing one skip marker can join the halves of another
+  let before;
+  do {
+    before = subject;
+    subject = subject.replace(/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/gi, '');
+  } while (subject !== before);
+  return subject.replace(/skip-checks:/gi, '').trim().slice(0, 72);
+};
 
 function applyEdits(original, edits, path) {
   let content = original.replace(/\r\n/g, '\n');
@@ -110,6 +114,7 @@ function pathProblem(path) {
     return 'workflow and git files are protected';
   }
   if (isSecretPath(path)) return 'secret files are protected';
+  if (path.toLowerCase() === '.claudecoderignore') return 'the ignore file is protected';
   return null;
 }
 

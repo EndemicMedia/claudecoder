@@ -88,6 +88,16 @@ describe('applyChange', () => {
     expect(result).toMatchObject({ ok: true, changes: [{ path: 'a.txt', content: 'UPPER\n' }] });
   }, 120000);
 
+  it('does not count files the formatter wrote but that are not committed', async () => {
+    await create({ 'a.txt': 'x\n' }, 'test -f generated', { formatCommand: 'touch generated' });
+    await expect(sandbox.verify([{ path: 'a.txt', content: 'y\n' }])).resolves.toMatchObject({ ok: false });
+  }, 120000);
+
+  it('refuses a file the formatter replaced with a pipe', async () => {
+    await create({ 'a.txt': 'x\n' }, 'true', { formatCommand: 'rm a.txt && mkfifo a.txt' });
+    await expect(sandbox.verify([{ path: 'a.txt', content: 'y\n' }])).rejects.toThrow('not a normal file');
+  }, 120000);
+
   it('builds later steps on accepted changes', async () => {
     await create({ 'a.txt': 'x\n' }, 'grep -q one a.txt && grep -q two b.txt');
     await sandbox.accept([{ path: 'a.txt', content: 'one\n' }]);

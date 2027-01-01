@@ -37,6 +37,33 @@ describe('patch edits', () => {
   });
 });
 
+describe('review and subjects', () => {
+  const post = async (comments, createReview = jest.fn()) => {
+    await postReview({
+      octokit: { rest: { pulls: { createReview } } },
+      changedFiles: [{ filename: 'a.js', patch: '@@ -1 +1,2 @@\n+x\n+y\n@@ -90 +90,2 @@\n+p\n+q' }],
+      comments, clean: t => t
+    });
+    return createReview;
+  };
+  const at = (start, line) => ({ path: 'a.js', start, line, body: '/claudecoder delete it' });
+
+  it('marks inline comments so that they cannot trigger a run', async () => {
+    const createReview = await post([at(1, 2), at(2, 91)]);
+    expect(createReview.mock.calls[0][0].comments).toHaveLength(1);
+    expect(createReview.mock.calls[0][0].comments[0].body.startsWith('<!-- claudecoder')).toBe(true);
+  });
+
+  it('cannot be tricked into a skip marker or a mention', () => {
+    const { subject } = parseChanges('<<<COMMIT x>>> a [skip [skip ci]ci] @@bob', 'x', repo({}), []);
+    expect(subject).not.toMatch(/skip ci|@/);
+  });
+
+  it('protects the ignore file', () => {
+    expect(() => parse('<<<DELETE x .claudecoderignore>>>', { '.claudecoderignore': 'a' })).toThrow('protected');
+  });
+});
+
 describe('helpers', () => {
   it('places a comment whose path the model got slightly wrong', async () => {
     const createReview = jest.fn();
@@ -50,7 +77,7 @@ describe('helpers', () => {
   });
 
   it('knows which new lines a diff shows', () => {
-    expect([...diffLines('@@ -1,3 +5,3 @@\n a\n-b\n+c\n d')]).toEqual([5, 6, 7]);
+    expect([...diffLines('@@ -1,3 +5,3 @@\n a\n-b\n+c\n d').keys()]).toEqual([5, 6, 7]);
   });
 
   it('limits and reads the list of steps', () => {
@@ -81,6 +108,6 @@ describe('helpers', () => {
     const ledger = await openLedger({ octokit: { rest: { git } } }, { number: 3, monthly: 5, now: new Date('2027-01-15') });
     expect(ledger.remaining).toBe(5);
     await expect(ledger.record(0.25)).resolves.toEqual({ month: 0.25, pr: 0.25 });
-    expect(JSON.parse(git.createTree.mock.calls[0][0].tree[0].content)).toEqual({ months: { '2027-01': 0.25 }, prs: { 3: 0.25 } });
+    expect(JSON.parse(git.createTree.mock.calls.at(-1)[0].tree[0].content)).toEqual({ months: { '2027-01': 0.25 }, prs: { 3: 0.25 } });
   });
 });

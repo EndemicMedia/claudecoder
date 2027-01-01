@@ -57,12 +57,12 @@ on:
   issue_comment:
     types: [created]
 
-concurrency:
-  group: claudecoder-${{ github.event.pull_request.number || github.event.issue.number }}
-
 jobs:
   claudecoder:
     if: contains(github.event.pull_request.labels.*.name, 'claudecoder') || contains(github.event.issue.labels.*.name, 'claudecoder')
+    # On the job, so that skipped comments cannot cancel a waiting run
+    concurrency:
+      group: claudecoder-${{ github.event.pull_request.number || github.event.issue.number }}
     permissions:
       contents: write
       pull-requests: write
@@ -206,7 +206,7 @@ The status comment lists tokens and estimated cost for each model, at list price
 | One pull request or issue | `max-cost-usd-per-pr` |
 | Calendar month | `max-cost-usd-monthly` |
 
-The estimate of input tokens is approximate and failed requests are not counted, so also set a limit with your provider. Runs that overlap can each spend what is left. Totals are kept in `refs/claudecoder/spend`. Models with an unknown price are skipped under a limit; add them with `prices`.
+The estimate of input tokens is approximate and failed requests are not counted, so also set a limit with your provider. Runs that overlap can each spend what is left, and a cancelled job may not record what it spent. Totals are kept in `refs/claudecoder/spend`. Models with an unknown price are skipped under a limit; add them with `prices`.
 
 ## 🧠 Context
 
