@@ -56,14 +56,16 @@ ClaudeCoder is a GitHub Action that reads your repository and a pull request des
 | OpenCode Zen (pay per token) | `opencode-api-key` | `opencode/<id>` | `opencode/glm-5.3` |
 | Synthetic | `synthetic-api-key` | `syn:*`, `hf:*` or `synthetic/<id>` | `syn:large:text` |
 | OpenRouter | `openrouter-api-key` | `vendor/model` | `z-ai/glm-5.3:free`, then `openrouter/free` |
-| AWS Bedrock | AWS keys, or credentials from an earlier OIDC step | `global.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
+| AWS Bedrock | AWS keys, or credentials from an earlier OIDC step | `global.`, `us.`, `eu.`, `jp.` or `au.anthropic.claude-*` | `global.anthropic.claude-opus-5-6` |
 
 The provider is detected from each model name. With no `models` input, the default follows the credential you set (in the order of the table, if several are set).
 
 Notes:
 - **OpenCode free models do not work here.** OpenCode only serves them to its own client. Use a Go subscription or Zen credits.
 - OpenCode and Synthetic models must support the Chat Completions API.
-- AWS Bedrock needs Claude 4.7 or later, with model access enabled in your account.
+- AWS Bedrock needs Claude 4.7 or later, with model access enabled in your account. Use the inference profile ID (with its prefix), for example `global.anthropic.claude-opus-5-6`, `global.anthropic.claude-sonnet-5-6` or `global.anthropic.claude-fable-5-2`. Not every model has every prefix.
+- Claude Opus 5.6 needs 30-day data retention. Under zero data retention, use `claude-opus-5-5`.
+- Claude `effort` values are `low`, `medium`, `high`, `xhigh` and `max`; Opus and Sonnet 5.6 default to `medium`.
 - Free and contributor models may train on what you send. On private repositories they are skipped, and OpenRouter is asked to use only providers that do not collect data, unless you set `allow-data-collection: true`.
 - With AWS OIDC and no key inputs, set `ai-provider: aws`.
 

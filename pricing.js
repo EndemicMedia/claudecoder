@@ -4,6 +4,8 @@ const axios = require('axios');
 // Claude API list prices in USD per million tokens. Bedrock prices may differ.
 const CLAUDE = {
   'claude-fable-5-2': [8, 40],
+  'claude-mythos-5-2': [8, 40],
+  'claude-mythos-5-1': [10, 50],
   'claude-fable-5-1': [10, 50],
   'claude-fable-5': [10, 50],
   'claude-opus-5-6': [4, 20],
@@ -14,6 +16,8 @@ const CLAUDE = {
   'claude-sonnet-5-6': [2, 10],
   'claude-sonnet-5-5': [2, 10],
   'claude-sonnet-5': [2, 10],
+  'claude-opus-4-6': [5, 25],
+  'claude-sonnet-4-6': [3, 15],
   // Haiku 5.5 costs more above 100K prompt tokens; the higher price is used
   'claude-haiku-5-5': [0.5, 2.5],
   'claude-haiku-4-5': [1, 5]

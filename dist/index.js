@@ -116038,6 +116038,7 @@ var require_anthropic_client = __commonJS({
     var { AnthropicBedrock } = require_bedrock_sdk();
     var { BaseClient } = require_base_client();
     var SUPPORTS_FALLBACKS = /claude-(fable-5|mythos-5|opus-5|sonnet-5-[56])/;
+    var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
     var AnthropicClient = class extends BaseClient {
       constructor(provider, credentials, options = {}) {
         super();
@@ -116046,6 +116047,9 @@ var require_anthropic_client = __commonJS({
         this.model = options.model;
         this.maxTokens = options.maxTokens || 64e3;
         this.effort = options.effort;
+        if (this.effort && !EFFORTS.includes(this.effort)) {
+          throw new Error(`Claude models accept effort ${EFFORTS.join(", ")}, not '${this.effort}'`);
+        }
         const common = { timeout: options.requestTimeout || 36e5 };
         this.client = this.bedrock ? new AnthropicBedrock({
           ...common,
@@ -135138,6 +135142,8 @@ var require_pricing = __commonJS({
     var axios = require_axios();
     var CLAUDE = {
       "claude-fable-5-2": [8, 40],
+      "claude-mythos-5-2": [8, 40],
+      "claude-mythos-5-1": [10, 50],
       "claude-fable-5-1": [10, 50],
       "claude-fable-5": [10, 50],
       "claude-opus-5-6": [4, 20],
@@ -135148,6 +135154,8 @@ var require_pricing = __commonJS({
       "claude-sonnet-5-6": [2, 10],
       "claude-sonnet-5-5": [2, 10],
       "claude-sonnet-5": [2, 10],
+      "claude-opus-4-6": [5, 25],
+      "claude-sonnet-4-6": [3, 15],
       // Haiku 5.5 costs more above 100K prompt tokens; the higher price is used
       "claude-haiku-5-5": [0.5, 2.5],
       "claude-haiku-4-5": [1, 5]

@@ -21,7 +21,6 @@ Sizes are relative: S (one focused change), M (several modules), L (new subsyste
 | Item | Size | Done when |
 |---|---|---|
 | Trial on a real repository with real keys | S | Each command and one scheduled task succeed on GitHub |
-| Decide the product name | S | Name chosen; Anthropic does not allow its product names in ours, and "ClaudeCoder" is close to "Claude Code" |
 | Confirm the `claude-code` provider with Anthropic | S | Written answer, or the provider is removed |
 | Move the `v3` tag on each release | S | `uses: ...@v3` works; the old `v1.x` branch push is removed |
 | Publish to GitHub Marketplace | S | Checklist below is complete |

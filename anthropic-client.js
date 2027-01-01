@@ -5,6 +5,8 @@ const { BaseClient } = require('./base-client');
 // Models that accept server-side refusal fallbacks (Claude API only)
 const SUPPORTS_FALLBACKS = /claude-(fable-5|mythos-5|opus-5|sonnet-5-[56])/;
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 /** Claude through the Claude API or Amazon Bedrock. */
 class AnthropicClient extends BaseClient {
   constructor(provider, credentials, options = {}) {
@@ -14,6 +16,9 @@ class AnthropicClient extends BaseClient {
     this.model = options.model;
     this.maxTokens = options.maxTokens || 64000;
     this.effort = options.effort;
+    if (this.effort && !EFFORTS.includes(this.effort)) {
+      throw new Error(`Claude models accept effort ${EFFORTS.join(', ')}, not '${this.effort}'`);
+    }
 
     const common = { timeout: options.requestTimeout || 3600000 };
     this.client = this.bedrock
