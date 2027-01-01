@@ -8,7 +8,8 @@ const markers = id => ({
   middle: `<<<WITH ${id}>>>`,
   endEdit: `<<<END_EDIT ${id}>>>`,
   remove: new RegExp(`^<<<DELETE ${id} (.+?)>>>\\r?$`),
-  commit: new RegExp(`^<<<COMMIT ${id}>>>(.*)$`)
+  // A one-line marker; models sometimes drop a bracket
+  commit: new RegExp(`^<<<COMMIT ${id}>{1,3}(.*)$`)
 });
 
 // A model may copy the example literally; such a path names no file

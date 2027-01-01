@@ -64,6 +64,11 @@ describe('review and subjects', () => {
     expect(parse(`${block('path/to/file')}\n${block('FILE_PATH')}\n${block('real.js')}`, {}).map(c => c.path)).toEqual(['real.js']);
   });
 
+  it('reads the commit subject when the model drops a bracket', () => {
+    const { subject, explanation } = parseChanges('<<<COMMIT x>> test: add a case', 'x', repo({}), []);
+    expect([subject, explanation]).toEqual(['test: add a case', '']);
+  });
+
   it('protects the ignore file', () => {
     expect(() => parse('<<<DELETE x .claudecoderignore>>>', { '.claudecoderignore': 'a' })).toThrow('protected');
   });

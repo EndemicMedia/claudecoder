@@ -152505,7 +152505,8 @@ var require_changes = __commonJS({
       middle: `<<<WITH ${id}>>>`,
       endEdit: `<<<END_EDIT ${id}>>>`,
       remove: new RegExp(`^<<<DELETE ${id} (.+?)>>>\\r?$`),
-      commit: new RegExp(`^<<<COMMIT ${id}>>>(.*)$`)
+      // A one-line marker; models sometimes drop a bracket
+      commit: new RegExp(`^<<<COMMIT ${id}>{1,3}(.*)$`)
     });
     var isPlaceholder = (path8) => /^(path\/to\/|FILE_PATH$|<.*>$)/.test(path8);
     var instructions = (id) => `Replace FILE_PATH below with the real path of the file. To create or replace a file, write the whole new file between these two marker lines:
