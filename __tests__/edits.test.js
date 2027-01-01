@@ -1,5 +1,5 @@
 const { parseChanges, scan } = require('../changes');
-const { diffLines } = require('../review');
+const { diffLines, postReview } = require('../review');
 const { parseSteps } = require('../staged');
 const { orderByRecord, taskKind } = require('../stats');
 const { openLedger } = require('../spend');
@@ -38,6 +38,17 @@ describe('patch edits', () => {
 });
 
 describe('helpers', () => {
+  it('places a comment whose path the model got slightly wrong', async () => {
+    const createReview = jest.fn();
+    await postReview({
+      octokit: { rest: { pulls: { createReview } } },
+      changedFiles: [{ filename: 'src/a.js', patch: '@@ -0,0 +1,2 @@\n+x\n+y' }],
+      comments: [{ path: 'path/to/a.js', start: 2, line: 2, body: 'b' }],
+      clean: t => t
+    });
+    expect(createReview.mock.calls[0][0].comments[0].path).toBe('src/a.js');
+  });
+
   it('knows which new lines a diff shows', () => {
     expect([...diffLines('@@ -1,3 +5,3 @@\n a\n-b\n+c\n d')]).toEqual([5, 6, 7]);
   });

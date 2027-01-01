@@ -135899,10 +135899,10 @@ var require_review3 = __commonJS({
   "review.js"(exports2, module2) {
     var instruction = (id, extra) => `Review the pull request. Change nothing and write no file blocks.
 For each concrete problem, write a comment on the line it is about, ordered by severity:
-<<<COMMENT ${id} path/to/file:LINE>>>
+<<<COMMENT ${id} src/example.js:12>>>
 What is wrong and a scenario where it fails.
 <<<END_COMMENT ${id}>>>
-Use path/to/file:FIRST-LAST for a range. LINE numbers count from 1 in the new version of the file, and only lines that appear in the diff can be commented on.
+Replace src/example.js:12 with the real file path, exactly as shown above, and line. Use FIRST-LAST for a range. LINE numbers count from 1 in the new version of the file, and only lines that appear in the diff can be commented on.
 When the fix is a replacement of exactly those lines, add it inside the comment as a \`\`\`suggestion block.
 After the comments, give a short overall verdict. Say so if you found no problems.${extra ? `
 ${extra}` : ""}`;
@@ -135933,6 +135933,13 @@ ${extra}` : ""}`;
     }
     async function postReview({ octokit, owner, repo, pull_number, commit_id, changedFiles, comments, clean }) {
       const shown = new Map(changedFiles.map((f6) => [f6.filename, diffLines(f6.patch)]));
+      const names = [...shown.keys()];
+      for (const c6 of comments) {
+        if (shown.has(c6.path)) continue;
+        const base = `/${c6.path.split("/").pop()}`;
+        const matches = names.filter((n3) => `/${n3}`.endsWith(base));
+        if (matches.length === 1) c6.path = matches[0];
+      }
       const fits = (c6) => {
         const lines = shown.get(c6.path);
         return lines && lines.has(c6.start) && lines.has(c6.line);

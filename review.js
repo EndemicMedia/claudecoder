@@ -2,10 +2,10 @@
 
 const instruction = (id, extra) => `Review the pull request. Change nothing and write no file blocks.
 For each concrete problem, write a comment on the line it is about, ordered by severity:
-<<<COMMENT ${id} path/to/file:LINE>>>
+<<<COMMENT ${id} src/example.js:12>>>
 What is wrong and a scenario where it fails.
 <<<END_COMMENT ${id}>>>
-Use path/to/file:FIRST-LAST for a range. LINE numbers count from 1 in the new version of the file, and only lines that appear in the diff can be commented on.
+Replace src/example.js:12 with the real file path, exactly as shown above, and line. Use FIRST-LAST for a range. LINE numbers count from 1 in the new version of the file, and only lines that appear in the diff can be commented on.
 When the fix is a replacement of exactly those lines, add it inside the comment as a \`\`\`suggestion block.
 After the comments, give a short overall verdict. Say so if you found no problems.${extra ? `\n${extra}` : ''}`;
 
@@ -43,6 +43,14 @@ function diffLines(patch = '') {
  */
 async function postReview({ octokit, owner, repo, pull_number, commit_id, changedFiles, comments, clean }) {
   const shown = new Map(changedFiles.map(f => [f.filename, diffLines(f.patch)]));
+  // A model that shortens or pads a path still means one particular file
+  const names = [...shown.keys()];
+  for (const c of comments) {
+    if (shown.has(c.path)) continue;
+    const base = `/${c.path.split('/').pop()}`;
+    const matches = names.filter(n => `/${n}`.endsWith(base));
+    if (matches.length === 1) c.path = matches[0];
+  }
   const fits = c => {
     const lines = shown.get(c.path);
     return lines && lines.has(c.start) && lines.has(c.line);
