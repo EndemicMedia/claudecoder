@@ -1,140 +1,79 @@
-# ClaudeCoder Features Roadmap
+# ClaudeCoder Roadmap
 
-## Introduction
+Last updated: January 2027
 
-This document outlines the planned features and enhancements for the ClaudeCoder GitHub Action. This living document will be updated as industry trends evolve and user feedback is incorporated.
+**Goal:** the cheapest change that passes your tests, with your keys and your spending limit.
 
-## Long-Term Vision
+Sizes are relative: S (one focused change), M (several modules), L (new subsystem, needs design first).
 
-### Autonomous Feature Implementation
+## Shipped in 3.0 (unreleased)
 
-**Description:** Allow users to describe a feature in natural language, and have ClaudeCoder implement it end-to-end across multiple files and systems.
+| Area | Features |
+|---|---|
+| Providers | Claude API, AWS Bedrock, OpenRouter, OpenCode Zen and Go, Synthetic, Claude Code |
+| Safety | Write-access gate, fork refusal, secret filtering, protected paths, one atomic commit |
+| Verification | `test-command` sandbox, repair, model escalation, race, tests-first |
+| Cost | Per-model cost table, `max-cost-usd`, focused context, prompt caching |
+| Workflows | `review`, `fix-ci`, `plan`/`approve`, ultra mode, scheduled tasks, repository config file, model record |
 
-**Implementation Details:**
-- Develop advanced planning capabilities to break down feature requirements
-- Implement changes across multiple related files
-- Generate appropriate tests and documentation
-- Create a PR with the complete implementation
+## Phase 0: Release readiness (blocks 3.0)
 
-## Features Roadmap
+| Item | Size | Done when |
+|---|---|---|
+| Trial on a real repository with real keys | S | Each command and one scheduled task succeed on GitHub |
+| Decide the product name | S | Name chosen; Anthropic does not allow its product names in ours, and "ClaudeCoder" is close to "Claude Code" |
+| Confirm the `claude-code` provider with Anthropic | S | Written answer, or the provider is removed |
+| Move the `v3` tag on each release | S | `uses: ...@v3` works; the old `v1.x` branch push is removed |
+| Publish to GitHub Marketplace | S | Checklist below is complete |
 
-### Meaninful commit messages
+### Marketplace checklist
 
-**Description:** Modify how commit messages are created so they are not a single standard message but contextually aware of what has been changed
+- [ ] Public repository with one `action.yml` at the root
+- [ ] `name` is unique on Marketplace (renaming creates a new listing)
+- [ ] Marketplace Developer Agreement accepted by an organization owner, and two-factor authentication on
+- [ ] Repository description and topics match the current features
+- [ ] Draft the release, tick **Publish this Action to the GitHub Marketplace**, choose categories (the release tool does not tick this)
+- [ ] Documentation site and README show the new major version
 
-**Implementation Details:**
-- Evaluate the best architecture to get the commit message together with the code changes, without making a secondary request just for the commit message
-- Commit messages obey a .claudecoder stylefile with details on how the message is generated (example: - add emojis at the end; - use semver rules) etc
+## Phase 1: Everyday quality
 
-### API Cost Tracking
+| Item | Size | Done when |
+|---|---|---|
+| Commit messages that describe the change | S | The model returns a summary line with its changes; no extra request |
+| Inline review comments | M | `review` posts line comments with one-click suggestions through the Reviews API |
+| `.claudecoderignore` | S | Read from the base branch and applied like `exclude` |
+| Style configuration | S | `.editorconfig` and formatter configs are always sent, even in focused mode |
+| Format before testing | S | An optional `format-command` runs in the sandbox and its edits are committed |
+| Dollar cost across runs | M | Spend per pull request and per month is recorded, with an optional limit |
 
-**Description:** Add API stats to the final PR message response, with details on the in/out tokens used, the cost and total context size utilized during the operation
+## Phase 2: Wider triggers
 
-**Implementation Details:**
-- Use the API response structure to find information on the API cost and add it to the response message on the PR conversation
+| Item | Size | Done when |
+|---|---|---|
+| Issue to pull request | M | `/claudecoder` on an issue opens a pull request, with the same access checks |
+| Run `fix-ci` automatically | M | Opt-in on `workflow_run` failure, with an attempt limit to prevent loops |
+| Memory within a pull request | M | Follow-up comments see what was asked and changed before |
+| Security pass | M | `review security` runs a scanner in the sandbox and explains its findings |
 
+## Phase 3: Make it cheaper over time
 
-### Automatic Model Selection
+| Item | Size | Done when |
+|---|---|---|
+| Benchmark set | M | 20 to 30 real requests with tests, scored per model and strategy |
+| Prove race and ultra mode | S | Kept only if they beat one strong model on passes per dollar |
+| Difficulty-based routing | M | A cheap first pass picks the model, and beats escalation on the benchmark |
+| Better model record | M | Rates are kept per kind of task and folder, not one number per model |
 
-**Description:** ClaudeCoder will automatically select from Haiku or Sonnet based on the complexity of the task to save on API calls
+## Phase 4: Large changes
 
-**Implementation Details:**
-- Evaluate the code and user request first on Haiku, asking for a complexity estimate
-- Based on some industry standard complexity measurement, the model will either complete the request and answer what the user wants, or return an answer with the complexity score and requesting to ask to a smarter model.
-- Ask to respond with some parameter or keyword so its easy to apply a regex and detect if a new model request is needed
+| Item | Size | Done when |
+|---|---|---|
+| Patch edits instead of whole files | L | Large files can be changed without resending them in full |
+| Tool-using agent loop | L | Models search and read files on demand, under the same limits |
+| Staged refactoring | L | A plan is carried out as a series of small, tested pull requests |
 
-### Configurable Code Style Enforcement
+## Not planned
 
-**Description:** Allow repository maintainers to configure code style preferences that ClaudeCoder will respect when suggesting changes. This will ensure that AI-generated code follows team conventions.
-
-**Implementation Details:**
-- Support reading from .editorconfig, .prettierrc, and similar files
-- Allow providing style guidelines in the action configuration
-- Enhance Claude prompts to respect these guidelines
-- Add examples of style configuration to documentation
-
-### Enhanced PR Review Comments
-
-**Description:** Enable ClaudeCoder to add inline comments on specific lines of code in the PR, rather than only modifying files or adding general comments.
-
-**Implementation Details:**
-- Use GitHub's Pull Request Review API to add line-specific comments
-- Include reasoning for suggested changes in the comments
-- Add support for code suggestions using GitHub's suggested changes format
-- Allow users to accept suggestions with a single click
-
-### Context-Aware Code Generation
-
-**Description:** Improve ClaudeCoder's understanding of the repository's context by analyzing project structure, dependencies, and existing patterns.
-
-**Implementation Details:**
-- Extend repository scanning to analyze package.json, requirements.txt, and similar files
-- Identify common patterns and coding conventions in the existing codebase
-- Use this context to generate more relevant and consistent code suggestions
-- Implement memory of previous interactions within the same PR
-
-### Selective File Processing
-
-**Description:** Allow users to specify which files or directories should be included or excluded from ClaudeCoder's analysis.
-
-**Implementation Details:**
-- Add configuration options for file inclusion/exclusion patterns
-- Support .claudecodeignore file (similar to .gitignore) for repository-specific settings
-- Optimize performance by only analyzing relevant files
-
-### Integration with GitHub Issues and Projects
-
-**Description:** Can read and write the context of the pull requests in the issues
-
-**Implementation Details:**
-- TBD
-
-### Test Generation and Validation
-
-**Description:** Enable ClaudeCoder to automatically generate or update tests for code changes, and validate that tests pass before suggesting changes.
-
-**Implementation Details:**
-- Analyze existing test patterns in the repository
-- Generate appropriate unit, integration, or end-to-end tests for suggested changes
-- Integrate with CI workflows to run tests on suggested changes
-- Only suggest changes that pass tests
-
-### Security Vulnerability Detection
-
-**Description:** Scan code for potential security vulnerabilities and suggest secure alternatives.
-
-**Implementation Details:**
-- Integrate with security scanning tools or APIs
-- Train Claude to recognize common security patterns and anti-patterns
-- Provide context-aware security recommendations
-- Link to relevant security best practices in comments
-
-### Code Refactoring Assistant
-
-**Description:** Help teams refactor large sections of code or entire systems by understanding the existing architecture and gradually transforming it.
-
-**Implementation Details:**
-- Analyze codebase interdependencies and architecture
-- Plan complex refactoring operations that maintain functionality
-- Execute refactoring in small, reviewable chunks
-- Maintain comprehensive test coverage throughout the process
-
-### Multi-Model Support
-
-**Description:** Support multiple AI models beyond Claude, allowing users to choose or ensemble different models for different types of tasks.
-
-**Implementation Details:**
-- Add support for other LLM providers like OpenAI, Mistral, and Anthropic
-- Implement adapter patterns to normalize interactions across providers
-- Develop benchmarks to recommend optimal models for specific tasks
-- Allow combining strengths of different models
-
-### Learning Repository-Specific Patterns
-
-**Description:** Develop a system for ClaudeCoder to learn and adapt to the specific patterns and preferences of each repository over time.
-
-**Implementation Details:**
-- Store anonymized usage data and feedback in a repository-specific way
-- Analyze acceptance patterns of previous suggestions
-- Adapt prompts and generation parameters based on historical data
-- Provide analytics on suggestion acceptance rates and areas for improvement
+- A hosted service that holds users' keys or pays for their model usage.
+- Signing in with a Claude account inside this action.
+- Committing changes that fail the configured tests.

@@ -142,6 +142,94 @@ The status comment lists tokens and estimated cost for each model. Estimates use
 
 `context: focused` sends changed and mentioned files, their neighbours and top-level manifests. The model can ask for more. Claude requests also cache the repository part of the prompt.
 
+## 💬 Commands
+
+| Comment | Result |
+|---|---|
+| `/claudecoder <request>` | Make the change and commit it |
+| `/claudecoder review` | Comment a review; nothing is committed |
+| `/claudecoder plan <request>` | Post a plan first |
+| `/claudecoder approve` | Build the latest plan, if the branch has not changed since |
+| `/claudecoder fix-ci` | Read the failed job logs for the latest commit and fix the cause |
+
+`fix-ci` needs `actions: read` in the job's `permissions`. It reads GitHub Actions logs only. The workflow that runs this action starts on comments, so it does not wait for CI.
+
+## 🚀 Ultra mode
+
+`mode: ultra` has the first model plan the work, the others do the parts in parallel, and a model from another vendor review the result before tests run. It makes several requests, so set `max-cost-usd`.
+
+```yaml
+        mode: ultra
+        models: "claude-opus-5-6,opencode-go/glm-5.3,synthetic/syn:large:text"
+        test-command: npm test
+        max-cost-usd: "3.00"
+```
+
+`tests-first: true` asks for a failing test before the change. `learn: true` records which models pass your tests, in `refs/claudecoder/stats`, and tries the best one first (cascade only).
+
+## 🕒 Scheduled tasks
+
+```yaml
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+    - uses: EndemicMedia/claudecoder@v3.0.0
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+        task: "Update the README to match the current options"
+```
+
+The result is a new pull request. Enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**.
+
+## 📁 Repository config file
+
+`.github/claudecoder.json` is read from the **base branch**, so a pull request cannot change its own rules.
+
+```json
+{
+  "models": ["opencode-go/glm-5.3", "claude-opus-5-6"],
+  "max-cost-usd": 1,
+  "paths": [{ "match": "docs/**", "models": ["claude-haiku-5-5"] }]
+}
+```
+
+It may set `models`, `strategy`, `mode`, `context`, `exclude`, `max-cost-usd` (it can only lower the workflow's cap), `repair-attempts`, `tests-first`, `learn`, `review-model` and `effort`. A `paths` rule applies when every changed file matches.
+
+## 🧰 Claude Code provider
+
+`claude-code/<model>` runs the unmodified Claude Code program, which signs in with the credential you give *it*. This action has no input for a Claude credential.
+
+```yaml
+    - run: npm install -g @anthropic-ai/claude-code
+    - uses: EndemicMedia/claudecoder@v3.0.0
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        models: claude-code/claude-opus-5-6
+        claude-code-user: your-github-login
+```
+
+It runs only for events triggered by `claude-code-user`, because a subscription is for its owner's own use. Check [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) before using it. It does not run on schedules.
+
+## 🔑 Permissions and data
+
+| Permission | Needed for |
+|---|---|
+| `contents: write` | Committing changes |
+| `pull-requests: write`, `issues: write` | Status comments and task pull requests |
+| `actions: read` | `fix-ci` only |
+
+Your code goes to the model providers you configure, and nowhere else apart from GitHub. This project runs no server and collects no telemetry. `test-command` downloads the repository archive to the runner, and `setup-command` has network access.
+
 ## ⚙️ Configuration
 
 | Input | Default | Description |
@@ -158,6 +246,12 @@ The status comment lists tokens and estimated cost for each model. Estimates use
 | `max-context-chars` | `1500000` | Cap on repository content sent |
 | `allow-data-collection` | `false` | Allow models that may train on private code |
 | `dry-run` | `false` | Comment the suggestions without committing |
+| `mode` | `standard` | `standard` or `ultra` |
+| `review-model` | another vendor | Reviewer in ultra mode |
+| `tests-first`, `learn` | `false` | Both need `test-command` |
+| `command` | `change` | `review` makes pull request events comment only |
+| `task` | none | Work for scheduled or manual runs |
+| `claude-code-user` | none | Owner of the Claude Code sign-in |
 | `test-command`, `setup-command` | none | See Verify before committing |
 | `test-image` | `node:24` | Container image for both commands |
 | `test-timeout-minutes` | `10` | Limit for each setup or test run |

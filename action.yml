@@ -1,5 +1,5 @@
 name: ClaudeCoderAction
-description: 'Suggest and apply code changes on pull requests with Claude, OpenRouter, OpenCode or Synthetic models'
+description: 'Turn pull request comments into tested commits with your own AI models and a spending cap'
 branding:
   icon: "cpu"
   color: orange
